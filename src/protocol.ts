@@ -1,0 +1,49 @@
+// The UI <-> worker contract, declared once: ui/*.ts and src/worker.ts both read it.
+export {}
+
+export type View = 'panel' | 'full'
+
+export interface OrcaSnapshot {
+  projects: { id: string; name: string; kind: string; path: string; hidden?: boolean }[]
+  workspaces: {
+    id: string
+    name: string
+    projectId: string | null
+    branch: string | null
+    path: string
+    state: string | null
+    lastActivityAt: number | null
+  }[]
+  sessions: {
+    sessionId: string
+    agent: string
+    title: string
+    workspaceId: string | null
+    branch: string | null
+    updatedAt: number
+    messageCount: number
+    running: boolean
+  }[]
+  errors: string[]
+}
+
+declare module 'orca' {
+  interface PluginRequests {
+    /** The dashboard data plus a live snapshot of Orca. */
+    'dash.get': { input: { view: View }; output: { data: any; orca: OrcaSnapshot; file: string } }
+    /** Runs one store operation (addTask, updateIdea, ...) and answers the new data. */
+    'dash.op': { input: { op: string; args: Record<string, unknown> }; output: { result: any; data: any } }
+    /** Opens the full dashboard in Orca's main area. */
+    'dash.openFull': { input: {}; output: { opened: boolean; message?: string } }
+    /** Shows a project's most recent workspace in Orca. */
+    'dash.openWorkspace': { input: { orcaProjectId?: string; workspaceId?: string }; output: { opened: boolean; message?: string } }
+    /** Starts an agent on a task in that project's most recent workspace. */
+    'dash.sendToAgent': { input: { taskId: string }; output: { started: boolean; message?: string } }
+  }
+  interface PluginPanelEvents {
+    /** The data file changed (from the UI, the CLI, a bot or an agent). */
+    'dash.changed': { rev: number }
+    /** Orca's projects, workspaces or agents changed. */
+    'orca.changed': { at: number }
+  }
+}

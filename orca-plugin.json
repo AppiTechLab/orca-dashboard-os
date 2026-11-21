@@ -1,0 +1,84 @@
+{
+  "manifestVersion": 2,
+  "id": "dashboard-os",
+  "name": "Dashboard OS",
+  "version": "0.1.0",
+  "description": "A personal command centre in Orca: what you worked on last, where each project stands, what is outstanding, and an idea inbox. Split between day work and home/side projects, and writable by your bots and agents.",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "dashboard",
+        "title": "Dashboard",
+        "icon": "gauge",
+        "entry": "ui/panel.ts",
+        "ui": "html"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "dashboard-full",
+        "title": "Dashboard",
+        "extensions": [".orcadash"],
+        "entry": "ui/editor.ts",
+        "frame": "isolated"
+      }
+    ],
+    "commands": [
+      {
+        "id": "dashboard.open",
+        "title": "Dashboard OS: Open full dashboard"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "dashboard.open",
+        "key": "Mod+Alt+D"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "dash",
+        "text": "Dashboard",
+        "icon": "gauge",
+        "tooltip": "Dashboard OS: click to open",
+        "command": "dashboard.open"
+      }
+    ],
+    "events": [
+      { "on": "workspace.created" },
+      { "on": "workspace.removed" },
+      { "on": "agent.status.changed" }
+    ],
+    "settings": [
+      {
+        "key": "dataDir",
+        "title": "Data folder",
+        "description": "Folder holding dashboard.json. Blank means ~/orca/dashboard. The dash CLI reads DASH_DIR, so set both if you change it.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "agent",
+        "title": "Agent for hand-offs",
+        "description": "Agent CLI started when you hand a task to an agent (e.g. claude, codex).",
+        "type": "string",
+        "default": "claude"
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "history:read" }
+  ]
+}
