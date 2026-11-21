@@ -11,3 +11,9 @@ export function apply(dir: string | undefined, op: string, args?: Record<string,
 export function brief(data: any, opts?: { space?: string }): any
 export function spaceOf(data: any, item: any): string | null
 export function normalize(raw: unknown): any
+
+export function mutate(dir: string | undefined, fn: (data: any) => any): { result: any; data: any }
+export const ops: Record<string, (data: any, args: any) => any>
+export function findProject(data: any, ref: string): any
+export function findSpace(data: any, ref: string): string | null
+export function emptyData(): any

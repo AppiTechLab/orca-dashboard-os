@@ -1,0 +1,62 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { assert, test, afterEach } from 'orca/testing'
+import * as store from '../lib/store.mjs'
+
+const dirs: string[] = []
+const temp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-cli-')); dirs.push(dir); return dir }
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
+const cli = fileURLToPath(new URL('../bin/dash.mjs', import.meta.url))
+function run(dir: string, ...args: string[]) {
+  return spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8', env: { ...process.env, DASH_DIR: dir, DASH_BY: 'bot:test' } })
+}
+const json = (dir: string, ...args: string[]) => { const r = run(dir, ...args, '--json'); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout) }
+
+test('CLI booleans before positionals, -- separator and identity round-trip', () => {
+  const dir = temp()
+  const t = json(dir, 'task', '--focus', 'Keep this title')
+  assert.equal(t.title, 'Keep this title')
+  assert.equal(t.focus, true)
+  assert.equal(t.by, 'bot:test')
+  const idea = JSON.parse(run(dir, 'idea', '--json', '--', '--this is text').stdout)
+  assert.equal(idea.text, '--this is text')
+  assert.equal(json(dir, 'done', t.id).status, 'done')
+  assert.equal(json(dir, 'start', t.id).doneAt, null)
+})
+
+test('CLI list and brief resolve project IDs, prefixes, space names and all', () => {
+  const dir = temp()
+  const p = json(dir, 'project', 'Client portal', '--space', 'Day work')
+  const t = json(dir, 'task', 'Ship', '--project', p.id)
+  json(dir, 'task', 'Other', '--space', 'home')
+  assert.deepEqual(json(dir, 'list', 'tasks', '--project', p.id).map((x: any) => x.id), [t.id])
+  assert.equal(json(dir, 'list', 'tasks', '--project', 'Client').length, 1)
+  assert.equal(json(dir, 'list', 'projects', '--project', p.id).length, 1)
+  assert.equal(json(dir, 'list', 'tasks', '--space', 'all').length, 2)
+  assert.equal(json(dir, 'brief', '--space', 'Day work').outstanding.length, 1)
+})
+
+test('CLI rejects missing option values, unknown options, missing IDs and ambiguous projects', () => {
+  const dir = temp()
+  json(dir, 'project', 'Alpha one')
+  json(dir, 'project', 'Alpha two')
+  for (const args of [['task', 'x', '--by'], ['task', 'x', '--oops'], ['done'], ['task', 'x', '--project', 'Al'], ['list', 'tasks', '--project', 'absent']]) {
+    const r = run(dir, ...args)
+    assert.equal(r.status, 1, r.stdout)
+    assert.match(r.stderr, /requires a value|Unknown option|required|Ambiguous|No project/)
+  }
+  assert.equal(store.read(dir).tasks.length, 0)
+})
+
+test('CLI works when invoked via an external symlink and preserves shell metacharacters', () => {
+  const dir = temp()
+  const link = path.join(temp(), 'dash')
+  fs.symlinkSync(cli, link)
+  const text = 'A "quote", $(not-a-command), `literal`, <b> and newline\nnext'
+  const r = spawnSync(process.execPath, [link, 'task', text, '--json'], { encoding: 'utf8', env: { ...process.env, DASH_DIR: dir } })
+  assert.equal(r.status, 0, r.stderr)
+  assert.equal(JSON.parse(r.stdout).title, text)
+})

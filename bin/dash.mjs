@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // `dash`: the Dashboard OS command line, for you, your Orca bots and any coding agent.
 // Every write lands in the same dashboard.json the Orca panel shows, and the panel updates live.
-import { apply, brief, dataPath, ensure, read, spaceOf } from '../lib/store.mjs'
+import { apply, brief, dataPath, ensure, findProject, findSpace, read, spaceOf } from '../lib/store.mjs'
 
-const HELP = `dash: read and update Dashboard OS (data: ${dataPath()})
+const HELP = `dash: read and update Dashboard OS
 
 Read
   dash brief [--space work|home|all] [--json]     Focus, outstanding, inbox, recent, projects
@@ -35,19 +35,31 @@ Set DASH_DIR to use another data folder.`
 function parse(argv) {
   const pos = []
   const flags = {}
+  const booleans = new Set(['json', 'all', 'focus', 'off', 'help'])
+  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'limit'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
+    if (a === '--') { pos.push(...argv.slice(i + 1)); break }
     if (a.startsWith('--')) {
-      const key = a.slice(2)
-      const next = argv[i + 1]
-      if (next === undefined || next.startsWith('--')) flags[key] = true
-      else flags[key] = argv[++i]
+      const eq = a.indexOf('=')
+      const key = a.slice(2, eq < 0 ? undefined : eq)
+      if (booleans.has(key)) {
+        if (eq >= 0) throw new Error(`--${key} does not take a value`)
+        flags[key] = true
+      } else {
+        if (!values.has(key)) throw new Error(`Unknown option --${key}`)
+        const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
+        if (value === undefined || value.startsWith('--')) throw new Error(`--${key} requires a value`)
+        flags[key] = value
+      }
     } else pos.push(a)
   }
   return { pos, flags }
 }
 
-const { pos, flags } = parse(process.argv.slice(2))
+let parsed
+try { parsed = parse(process.argv.slice(2)) } catch (error) { console.error(`dash: ${error.message}`); process.exit(1) }
+const { pos, flags } = parsed
 const [cmd, ...rest] = pos
 const by = flags.by || process.env.DASH_BY || 'me'
 const text = rest.join(' ')
@@ -80,6 +92,7 @@ function taskLine(data, t) {
 }
 
 function main() {
+  if (flags.help) return console.log(`${HELP}\nData: ${dataPath()}`)
   switch (cmd) {
     case undefined:
     case 'help':
@@ -91,7 +104,7 @@ function main() {
       return
     case 'brief': {
       const data = read()
-      const b = brief(data, { space: flags.space || 'all' })
+      const b = brief(data, { space: !flags.space || flags.space === 'all' ? 'all' : findSpace(data, flags.space) })
       if (json) return out(b)
       const lines = [`Dashboard brief (${b.space})`, '', 'FOCUS']
       lines.push(...(b.focus.length ? b.focus.map((t) => '  ' + taskLine(data, t)) : ['  (nothing pinned)']))
@@ -109,11 +122,12 @@ function main() {
     case 'list': {
       const data = read()
       const what = rest[0] || 'tasks'
-      const space = flags.space
-      const project = flags.project
+      const space = !flags.space || flags.space === 'all' ? null : findSpace(data, flags.space)
+      const project = flags.project ? findProject(data, flags.project) : null
+      if (flags.project && !project) throw new Error(`No project matches "${flags.project}"`)
       const inScope = (item) =>
         (!space || spaceOf(data, item) === space) &&
-        (!project || data.projects.find((p) => p.id === item.projectId)?.name.toLowerCase().startsWith(String(project).toLowerCase()))
+        (!project || item.projectId === project.id)
       if (what === 'tasks') {
         const tasks = data.tasks.filter((t) => (flags.all || t.status !== 'done') && inScope(t))
         return out(tasks, tasks.map((t) => taskLine(data, t)).join('\n') || '(no tasks)')
@@ -123,7 +137,7 @@ function main() {
         return out(ideas, ideas.map((i) => `- ${i.text} {${short(i.id)}} by ${i.by}`).join('\n') || '(inbox empty)')
       }
       if (what === 'projects') {
-        const ps = data.projects.filter((p) => !space || p.space === space)
+        const ps = data.projects.filter((p) => (!space || p.space === space) && (!project || p.id === project.id))
         return out(ps, ps.map((p) => `${p.name} [${p.space || 'unsorted'}] ${p.status} ${p.phase ? '· ' + p.phase : ''} {${short(p.id)}}`).join('\n') || '(no projects)')
       }
       if (what === 'log') {

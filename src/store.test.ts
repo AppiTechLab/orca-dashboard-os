@@ -1,0 +1,159 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawn, spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { assert, test, afterEach } from 'orca/testing'
+import * as store from '../lib/store.mjs'
+
+const dirs: string[] = []
+const temp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-store-')); dirs.push(dir); return dir }
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
+const cli = fileURLToPath(new URL('../bin/dash.mjs', import.meta.url))
+const cliAsync = (dir: string, i: number) => new Promise<void>((resolve, reject) => {
+  const child = spawn(process.execPath, [cli, 'task', `Concurrent ${i}`, '--json'], { env: { ...process.env, DASH_DIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] })
+  let err = ''
+  child.stderr.on('data', (s) => { err += s })
+  child.on('error', reject)
+  child.on('exit', (code) => code === 0 ? resolve() : reject(new Error(err)))
+})
+
+test('concurrent first-time CLI writers retain every task and revision', async () => {
+  const dir = temp()
+  await Promise.all(Array.from({ length: 24 }, (_, i) => cliAsync(dir, i)))
+  const data = store.read(dir)
+  assert.equal(data.tasks.length, 24)
+  assert.equal(new Set(data.tasks.map((t: any) => t.title)).size, 24)
+  assert.equal(data.rev, 24)
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['Dashboard.orcadash', 'dashboard.json'])
+})
+
+test('dead directory owners are reclaimed safely by concurrent writers', async () => {
+  const dir = temp()
+  store.ensure(dir)
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+  const lock = store.dataPath(dir) + '.lock'
+  fs.mkdirSync(lock)
+  fs.writeFileSync(path.join(lock, `owner-${dead.stdout}-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa`), '')
+  await Promise.all(Array.from({ length: 16 }, (_, i) => cliAsync(dir, i)))
+  assert.equal(store.read(dir).tasks.length, 16)
+})
+
+test('an old live PID lock is never stolen and a dead legacy lock is reclaimed', () => {
+  const dir = temp()
+  store.ensure(dir)
+  const lock = store.dataPath(dir) + '.lock'
+  fs.writeFileSync(lock, String(process.pid))
+  const old = new Date(Date.now() - 60_000)
+  fs.utimesSync(lock, old, old)
+  assert.throws(() => store.apply(dir, 'addTask', { title: 'Must wait' }), /locked/)
+  assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid))
+  fs.rmSync(lock)
+  const dead = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+  fs.writeFileSync(lock, dead.stdout)
+  store.apply(dir, 'addTask', { title: 'Recovered' })
+  assert.equal(store.read(dir).tasks.length, 1)
+})
+
+test('failed mutations leave the original bytes intact and release the lock', () => {
+  const dir = temp()
+  store.ensure(dir)
+  const before = fs.readFileSync(store.dataPath(dir), 'utf8')
+  assert.throws(() => store.mutate(dir, (d) => { d.tasks.push({ id: 'x' }); throw new Error('abort') }), /abort/)
+  assert.equal(fs.readFileSync(store.dataPath(dir), 'utf8'), before)
+  store.apply(dir, 'addTask', { title: 'Still writable' })
+  assert.equal(store.read(dir).rev, 1)
+})
+
+test('unique suffixes work, exact IDs win, empty and ambiguous IDs fail', () => {
+  const dir = temp()
+  store.mutate(dir, (d) => { d.tasks = [{ id: 'task_a123', title: 'A' }, { id: 'task_b123', title: 'B' }] })
+  const before = fs.readFileSync(store.dataPath(dir), 'utf8')
+  for (const id of ['', undefined, '123']) assert.throws(() => store.apply(dir, 'updateTask', { id, patch: { status: 'done' } }), /required|Ambiguous/)
+  assert.equal(fs.readFileSync(store.dataPath(dir), 'utf8'), before)
+  assert.equal(store.apply(dir, 'updateTask', { id: 'a123', patch: { status: 'done' } }).result.title, 'A')
+  assert.equal(store.apply(dir, 'updateTask', { id: 'task_b123', patch: { status: 'done' } }).result.title, 'B')
+})
+
+test('project and space prefixes must be unique and IDs take precedence', () => {
+  const d = store.normalize({ projects: [{ id: 'Alpha', name: 'Beta' }, { id: 'b', name: 'Alpha more' }, { id: 'c', name: 'Alpha again' }] })
+  assert.equal(store.findProject(d, 'Alpha').id, 'Alpha')
+  assert.throws(() => store.findProject(d, 'Al'), /Ambiguous/)
+  d.spaces = [{ id: 'w', name: 'Work' }, { id: 'x', name: 'Working' }]
+  assert.throws(() => store.findSpace(d, 'Wor'), /Ambiguous/)
+  assert.equal(store.findSpace(d, 'w'), 'w')
+})
+
+test('normalizes legacy fields, invalid enum values and layout without losing extensions', () => {
+  const d = store.normalize({ rev: -1, extra: 'keep', tasks: [{ id: 'a', title: null, status: 'bogus', notes: {}, focus: 'false', extra: 42 }], projects: [{ id: 'p' }], ideas: [{ id: 'i' }], log: [{ id: 'l' }], prefs: { space: { panel: 'gone' }, layout: { panel: { order: ['focus', 'focus', 'bogus'], hidden: ['bogus', 'recent', 'recent'] } } } })
+  assert.equal(d.tasks[0].title, 'Untitled task')
+  assert.equal(d.tasks[0].notes, '')
+  assert.equal(d.tasks[0].status, 'todo')
+  assert.equal(d.tasks[0].focus, false)
+  assert.equal(d.tasks[0].extra, 42)
+  assert.equal(d.extra, 'keep')
+  assert.equal(d.rev, 0)
+  assert.equal(d.prefs.space.panel, 'all')
+  assert.equal(d.prefs.layout.panel.order.length, 5)
+  assert.deepEqual(d.prefs.layout.panel.hidden, ['recent'])
+  store.brief(d)
+})
+
+test('invalid records, duplicate IDs, future schemas and corrupt JSON fail without overwriting', () => {
+  for (const raw of [{ tasks: [null] }, { tasks: [{ title: 'missing id' }] }, { tasks: [{ id: 'x' }, { id: 'x' }] }, { version: 99 }]) assert.throws(() => store.normalize(raw), /Invalid|Duplicate|newer/)
+  const dir = temp()
+  fs.writeFileSync(store.dataPath(dir), '{broken')
+  assert.throws(() => store.apply(dir, 'addTask', { title: 'x' }), /Cannot read/)
+  assert.equal(fs.readFileSync(store.dataPath(dir), 'utf8'), '{broken')
+})
+
+test('done timestamps, focus, reopening and repeated bot completion are consistent', () => {
+  const dir = temp()
+  const task = store.apply(dir, 'addTask', { title: 'x', status: 'done', focus: true }).result
+  assert.ok(task.doneAt)
+  assert.equal(task.focus, false)
+  store.apply(dir, 'updateTask', { id: task.id, patch: { focus: true } })
+  assert.equal(store.read(dir).tasks[0].focus, false)
+  store.apply(dir, 'updateTask', { id: task.id, patch: { status: 'doing', focus: true } })
+  assert.equal(store.read(dir).tasks[0].doneAt, null)
+  for (let i = 0; i < 2; i++) store.apply(dir, 'updateTask', { id: task.id, patch: { status: 'done', focus: true }, by: 'bot:test' })
+  assert.equal(store.read(dir).log.length, 1)
+  assert.equal(store.read(dir).tasks[0].focus, false)
+})
+
+test('promotion is idempotent and project deletion detaches tasks and ideas', () => {
+  const dir = temp()
+  const p = store.apply(dir, 'addProject', { name: 'P', space: 'work' }).result
+  const idea = store.apply(dir, 'addIdea', { text: 'Idea', projectId: p.id }).result
+  const first = store.apply(dir, 'promoteIdea', { id: idea.id }).result
+  assert.equal(store.apply(dir, 'promoteIdea', { id: idea.id }).result.id, first.id)
+  store.apply(dir, 'deleteProject', { id: p.id })
+  const d = store.read(dir)
+  assert.equal(d.tasks.length, 1)
+  assert.equal(d.tasks[0].projectId, null)
+  assert.equal(d.ideas[0].projectId, null)
+})
+
+test('malformed mutation arguments and prototype operation names cannot write', () => {
+  const dir = temp()
+  store.ensure(dir)
+  for (const op of ['constructor', '__proto__', 'toString']) assert.throws(() => store.apply(dir, op, {}), /Unknown op/)
+  for (const args of [{ title: {} }, { title: 'x', by: true }, { title: 'x', focus: 'false' }, { title: 'x', projectId: 1 }]) assert.throws(() => store.apply(dir, 'addTask', args))
+  assert.throws(() => store.apply(dir, 'deleteProject', {}), /required/)
+  assert.equal(store.read(dir).rev, 0)
+})
+
+test('dataDir resolves ~/ and rejects relative and unsupported home syntax', () => {
+  assert.equal(store.resolveDir('~/a/../b'), path.join(os.homedir(), 'b'))
+  for (const dir of ['relative', '~someone/path', '/tmp/\0bad']) assert.throws(() => store.resolveDir(dir), /absolute/)
+})
+
+test('symlink locks are refused without touching the target', () => {
+  const dir = temp()
+  store.ensure(dir)
+  const target = path.join(dir, 'unrelated')
+  fs.writeFileSync(target, 'keep')
+  fs.symlinkSync(target, store.dataPath(dir) + '.lock')
+  assert.throws(() => store.apply(dir, 'addTask', { title: 'x' }), /symlink/)
+  assert.equal(fs.readFileSync(target, 'utf8'), 'keep')
+})
