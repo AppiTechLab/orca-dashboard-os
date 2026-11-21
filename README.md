@@ -84,12 +84,17 @@ rename the spaces.
 
 Everything lives in `~/orca/dashboard/dashboard.json`: plain JSON, one file, easy to back up or
 sync. `Dashboard.orcadash` beside it is the launcher Orca opens as the full view. Change the folder
-in Settings → Plugins → Dashboard OS (and set `DASH_DIR` for the CLI to match).
+in Settings → Plugins → Dashboard OS (and set `DASH_DIR` for the CLI to match). Use an absolute
+folder path or `~/…`. Concurrent writers must run on one machine against a local filesystem;
+back up or sync the data file while writers are idle, not the lock directory.
+
+The CLI installer preserves existing files and unrelated symlinks. Agent hand-offs currently
+require a local Orca workspace so the agent can reach the dashboard CLI and data folder.
 
 ## Develop
 
 ```sh
-pnpm install            # TypeScript + node types, for type-checking only (no build step)
+pnpm install            # Type checking + DOM test dependencies (no build step)
 pnpm typecheck
 orca plugin test . --json
 orca plugin dev watch . --check   # live reload into Orca
