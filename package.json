@@ -2,7 +2,9 @@
   "name": "orca-dashboard-os",
   "private": true,
   "type": "module",
-  "bin": { "dash": "bin/dash.mjs" },
+  "bin": {
+    "dash": "bin/dash.mjs"
+  },
   "scripts": {
     "typecheck": "tsc -p . --noEmit",
     "test": "orca plugin test . --json",
@@ -10,6 +12,7 @@
   },
   "devDependencies": {
     "@types/node": "22.10.2",
+    "happy-dom": "^21.0.4",
     "typescript": "5.6.3"
   }
 }

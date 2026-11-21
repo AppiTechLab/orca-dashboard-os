@@ -1,0 +1,199 @@
+import { Window } from 'happy-dom'
+import { assert, test } from 'orca/testing'
+import { start, toJson } from '../ui/app'
+import * as store from '../lib/store.mjs'
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+// The real bridge rejects undefined, NaN, functions and non-plain values before transport.
+function assertJson(value: any): void {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return
+  if (typeof value === 'number' && Number.isFinite(value)) return
+  if (Array.isArray(value)) { value.forEach(assertJson); return }
+  if (typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    Object.values(value).forEach(assertJson); return
+  }
+  throw new Error('input: Invalid input')
+}
+
+async function withApp(data: any, run: (ctx: any) => Promise<void>) {
+  const win = new Window({ url: 'https://dashboard.test' })
+  const keys = ['window', 'document', 'CSS', 'FormData', 'AbortController', 'matchMedia', 'orca']
+  const saved = keys.map((k) => Object.getOwnPropertyDescriptor(globalThis, k))
+  const requests: { name: string; input: any }[] = []
+  let failWrites = false
+  const globals: Record<string, any> = {
+    window: win, document: win.document, CSS: win.CSS, FormData: win.FormData,
+    AbortController: win.AbortController, matchMedia: win.matchMedia.bind(win),
+    orca: { plugin: {
+      on: () => ({ dispose() {} }),
+      request: async (name: string, input: any) => {
+        assertJson(input)
+        requests.push({ name, input })
+        if (name === 'dash.get') return { data: structuredClone(data), file: '/temporary-ui-fixture/dashboard.json', orca: { projects: [], workspaces: [], sessions: [], errors: [] } }
+        if (name === 'dash.op') {
+          if (failWrites) throw new Error('Disk unavailable')
+          const result = store.ops[input.op](data, input.args)
+          data.rev += 1
+          return { result, data: structuredClone(data) }
+        }
+        return { opened: true }
+      }
+    } }
+  }
+  for (const k of keys) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: globals[k] })
+  const dispose = start('full')
+  try {
+    await tick()
+    await run({ document: win.document, win, data, requests, failWrites: () => { failWrites = true } })
+  } finally {
+    dispose()
+    await win.happyDOM.close()
+    keys.forEach((k, i) => saved[i] ? Object.defineProperty(globalThis, k, saved[i]!) : Reflect.deleteProperty(globalThis, k))
+  }
+}
+
+test('toJson strips optional undefined fields before crossing the Orca bridge', () => {
+  assert.deepEqual(toJson({ projectId: undefined, patch: { due: null, focus: false, title: 'x', absent: undefined } }), { patch: { due: null, focus: false, title: 'x' } })
+})
+
+test('capture ideas, tasks, logs and quick tasks with no project send valid JSON', async () => {
+  await withApp(store.emptyData(), async ({ document, win, data, requests }: any) => {
+    for (const kind of ['idea', 'task', 'log']) {
+      document.querySelector(`[data-kind=${kind}]`).click()
+      document.querySelector('#capture-text').value = `New ${kind}`
+      document.querySelector('#capture-form').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }))
+      await tick()
+    }
+    const input = document.querySelector('#quick-task')
+    input.value = 'Quick task'
+    input.focus()
+    input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await tick()
+    assert.equal(data.ideas.length, 1)
+    assert.equal(data.tasks.length, 2)
+    assert.equal(data.log.length, 1)
+    assert.equal(requests.filter((r: any) => r.name === 'dash.op').length, 4)
+    for (const r of requests) assertJson(r.input)
+  })
+})
+
+test('record IDs, names, notes and people are escaped in rendered markup and attributes', async () => {
+  const evil = '\"><img src=x onerror="injected()"><script>injected()</script>'
+  const d = store.normalize({
+    projects: [{ id: 'p' + evil, name: evil, phase: evil, next: evil, space: 'work' }],
+    tasks: [{ id: 't' + evil, title: evil, notes: evil, projectId: 'p' + evil, focus: true, assignee: 'bot:' + evil }],
+    ideas: [{ id: 'i' + evil, text: evil, by: 'bot:' + evil }],
+    people: [{ id: 'bot:' + evil, name: evil, kind: evil }]
+  })
+  await withApp(d, async ({ document }: any) => {
+    assert.equal(document.querySelectorAll('img, script, [onerror], [onclick]').length, 0)
+    assert.ok(document.body.textContent.includes(evil))
+    const task = [...document.querySelectorAll('[data-act=task-edit]')].find((el: any) => el.dataset.id === 't' + evil) as any
+    assert.ok(task)
+    task.click()
+    assert.equal(document.querySelector('#f-title').value, evil)
+    assert.equal(document.querySelectorAll('img, script, [onerror]').length, 0)
+  })
+})
+
+test('refresh preserves an empty focused quick-task field and applies after blur', async () => {
+  await withApp(store.emptyData(), async ({ document, data }: any) => {
+    const input = document.querySelector('#quick-task')
+    input.focus()
+    data.tasks.push({ id: 'task_external', title: 'External update', status: 'todo', priority: 'normal', by: 'me', assignee: 'me' })
+    data.rev += 1
+    document.querySelector('[data-act=refresh]').click()
+    await tick()
+    assert.equal(document.querySelector('#quick-task'), input)
+    assert.equal(document.activeElement, input)
+    input.blur()
+    await tick()
+    assert.ok(document.body.textContent.includes('External update'))
+  })
+})
+
+test('failed saves keep the dialog open and retain its fields with an announced error', async () => {
+  const d = store.normalize({ tasks: [{ id: 'task_x', title: 'Original' }] })
+  await withApp(d, async ({ document, win, failWrites }: any) => {
+    document.querySelector('[data-act=task-edit]').click()
+    document.querySelector('#f-title').value = 'My draft'
+    failWrites()
+    const form = document.querySelector('#dlg form')
+    form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+    await tick()
+    assert.equal(document.querySelector('#dlg').open, true)
+    assert.equal(document.querySelector('#f-title').value, 'My draft')
+    assert.equal(document.querySelector('#dialog-error').getAttribute('role'), 'alert')
+    assert.match(document.querySelector('#dialog-error').textContent, /Disk unavailable/)
+  })
+})
+
+test('renders 600 tasks across projects without dropping outstanding items', async () => {
+  const d = store.emptyData()
+  for (let i = 0; i < 20; i++) d.projects.push({ id: `p${i}`, name: `Project ${i}`, status: 'active' })
+  for (let i = 0; i < 600; i++) d.tasks.push({ id: `t${i}`, title: `Task ${i}`, projectId: `p${i % 20}`, status: 'todo', priority: 'normal', focus: i < 3 })
+  await withApp(store.normalize(d), async ({ document }: any) => {
+    assert.equal(document.querySelectorAll('.w-outstanding [data-act=task-edit]').length, 600)
+    assert.equal(document.querySelectorAll('.card').length, 20)
+    document.querySelector('[data-act=filter][data-id=blocked]').click()
+    assert.equal(document.querySelectorAll('.w-outstanding [data-act=task-edit]').length, 0)
+    assert.equal(document.activeElement, document.body)
+  })
+})
+
+test('project, idea, task, layout and space edit paths all send plain JSON', async () => {
+  await withApp(store.emptyData(), async ({ document, win, data, requests }: any) => {
+    const submit = async () => {
+      const form = document.querySelector('#dlg form')
+      form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+      await tick()
+    }
+    document.querySelector('[data-act=project-new]').click()
+    document.querySelector('#p-name').value = 'Client project'
+    await submit()
+    assert.equal(data.projects.length, 1)
+    document.querySelector('[data-act=task-new]').click()
+    document.querySelector('#f-title').value = 'Task from dialog'
+    await submit()
+    assert.equal(data.tasks.length, 1)
+    document.querySelector('[data-act=task-edit]').click()
+    document.querySelector('#f-notes').value = 'Edited notes'
+    await submit()
+    assert.equal(data.tasks[0].notes, 'Edited notes')
+    document.querySelector('#capture-text').value = 'Idea to edit'
+    document.querySelector('#capture-form').dispatchEvent(new win.Event('submit', { cancelable: true }))
+    await tick()
+    document.querySelector('[data-act=idea-edit]').click()
+    document.querySelector('#i-text').value = 'Edited idea'
+    await submit()
+    assert.equal(data.ideas[0].text, 'Edited idea')
+    document.querySelector('[data-act=space][data-id=work]').click()
+    await tick()
+    document.querySelector('[data-act=customize]').click()
+    document.querySelector('[data-act=widget-hide]').click()
+    await tick()
+    document.querySelector('[data-act=widget-show]').click()
+    await tick()
+    document.querySelector('[data-act=spaces-edit]').click()
+    document.querySelector('#s-work').value = 'Day job'
+    await submit()
+    assert.equal(data.spaces[0].name, 'Day job')
+    assert.ok(requests.some((r: any) => r.input.op === 'renameSpace'))
+    for (const r of requests) assertJson(r.input)
+  })
+})
+
+test('checkbox completion renders immediately and keyboard shortcut focuses capture', async () => {
+  const d = store.normalize({ tasks: [{ id: 'task_toggle', title: 'Complete me', focus: true }] })
+  await withApp(d, async ({ document, win }: any) => {
+    const checkbox = document.querySelector('.w-outstanding [data-act=task-toggle]')
+    checkbox.focus()
+    checkbox.click()
+    await tick()
+    assert.equal(document.querySelectorAll('[data-act=task-toggle]').length, 0)
+    assert.equal(document.activeElement, document.querySelector('#root'))
+    document.querySelector('#root').dispatchEvent(new win.KeyboardEvent('keydown', { key: '/', bubbles: true }))
+    assert.equal(document.activeElement, document.querySelector('#capture-text'))
+  })
+})

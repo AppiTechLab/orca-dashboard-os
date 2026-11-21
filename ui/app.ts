@@ -67,6 +67,7 @@ function spaceOf(item: any): string | null {
 const inSpace = (item: any) => space() === 'all' || spaceOf(item) === space()
 
 function person(id: string) {
+  id = typeof id === 'string' ? id : 'me'
   const p = state.data.people.find((x: any) => x.id === id)
   const kind = p?.kind || (id.startsWith('bot:') ? 'bot' : id.startsWith('agent:') ? 'agent' : 'human')
   const name = p?.name || id.replace(/^(bot|agent):/, '')
@@ -75,7 +76,7 @@ function person(id: string) {
 function whoHtml(id: string, withName = true) {
   const p = person(id)
   const glyph = p.kind === 'bot' ? icon('bot', 11) : p.kind === 'agent' ? icon('agent', 11) : esc(p.name.slice(0, 1).toUpperCase())
-  return `<span class="who ${p.kind}" title="${esc(p.kind === 'human' ? p.name : `${p.name} (${p.kind})`)}"><span class="avatar ${p.kind}">${glyph}</span>${withName ? `<span>${esc(p.name)}</span>` : ''}</span>`
+  return `<span class="who ${esc(p.kind)}" title="${esc(p.kind === 'human' ? p.name : `${p.name} (${p.kind})`)}"><span class="avatar ${esc(p.kind)}">${glyph}</span>${withName ? `<span>${esc(p.name)}</span>` : ''}</span>`
 }
 
 function orcaProjectFor(dashProject: any) {
@@ -102,13 +103,17 @@ async function request<T = any>(name: string, input: unknown): Promise<T> {
 }
 
 async function load(): Promise<void> {
+  const sequence = ++loadSequence
   try {
     const r = await request('dash.get', { view: state.view })
+    if (sequence !== loadSequence) return
+    if (state.file === r.file && state.data && r.data.rev < state.data.rev) return
     state.data = r.data
     state.orca = r.orca
     state.file = r.file
     state.error = ''
   } catch (e) {
+    if (sequence !== loadSequence) return
     state.error = (e as Error).message
   }
   render()
@@ -117,16 +122,25 @@ async function load(): Promise<void> {
 async function op(name: string, args: Record<string, unknown>, ok?: string) {
   try {
     const r = await request('dash.op', { op: name, args })
-    state.data = r.data
-    render()
+    ++loadSequence
+    if (r.file && state.file && r.file !== state.file) await load()
+    else {
+      if (!state.data || r.data.rev >= state.data.rev) state.data = r.data
+      render()
+    }
     if (ok) toast(ok)
     return r.result
   } catch (e) {
+    dialogSaveFailed = true
+    const error = document.querySelector('#dialog-error')
+    if (error) error.textContent = (e as Error).message
     toast((e as Error).message)
     return null
   }
 }
 
+let dialogSaveFailed = false
+let loadSequence = 0
 let toastTimer: ReturnType<typeof setTimeout> | undefined
 function toast(msg: string) {
   const el = $('#toast')
@@ -210,12 +224,14 @@ function moments(): Moment[] {
 function render(): void {
   // Never yank the DOM out from under someone typing in the dashboard; render on blur instead.
   const active = document.activeElement as HTMLElement | null
-  if (active && $('#root').contains(active) && active.matches('input[type=text]') && (active as HTMLInputElement).value) {
+  if (active && $('#root').contains(active) && active.matches('input:not([type=checkbox]), textarea, select, [contenteditable=true]')) {
     state.pendingRender = true
     return
   }
   state.pendingRender = false
   const focusKey = active?.getAttribute?.('data-key')
+  const widget = active?.closest('.widget')?.getAttribute('aria-labelledby')
+  for (const el of document.querySelectorAll<HTMLInputElement | HTMLButtonElement | HTMLSelectElement>('#capture input, #capture button, #capture select')) el.disabled = !state.data
   if (!state.data) {
     $('#top').innerHTML = ''
     $('#root').innerHTML = state.error
@@ -240,7 +256,11 @@ function render(): void {
       : '')
   if (!firstPaint) for (const el of document.querySelectorAll<HTMLElement>('.widget')) el.style.animation = 'none'
   $('#root').dataset.painted = '1'
-  if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus()
+  if (focusKey) {
+    const scope = widget ? document.querySelector(`[aria-labelledby="${CSS.escape(widget)}"]`) : document
+    const next = scope?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
+    ;(next || $('#root')).focus({ preventScroll: true })
+  }
 }
 
 function renderTop(): string {
@@ -315,17 +335,17 @@ function taskRow(t: any, opts: { showProject?: boolean } = {}): string {
   const done = t.status === 'done'
   const canAgent = Boolean(p?.orcaProjectId) && !done
   return `<li class="row${done ? ' done' : ''}">
-    <input type="checkbox" class="check" data-act="task-toggle" data-id="${t.id}" data-key="chk-${t.id}" ${done ? 'checked' : ''} aria-label="Mark “${esc(t.title)}” ${done ? 'not done' : 'done'}">
+    <input type="checkbox" class="check" data-act="task-toggle" data-id="${esc(t.id)}" data-key="chk-${esc(t.id)}" ${done ? 'checked' : ''} aria-label="Mark “${esc(t.title)}” ${done ? 'not done' : 'done'}">
     <div class="main">
-      <button class="t" data-act="task-edit" data-id="${t.id}" data-key="t-${t.id}">${esc(t.title)}</button>
+      <button class="t" data-act="task-edit" data-id="${esc(t.id)}" data-key="t-${esc(t.id)}">${esc(t.title)}</button>
       <div class="meta">
-        ${done ? '' : `<button class="pill ${t.status}" data-act="task-status" data-id="${t.id}" data-key="st-${t.id}" title="Change status (now ${STATUS_LABEL[t.status]})">${STATUS_LABEL[t.status]}</button>`}
+        ${done ? '' : `<button class="pill ${esc(t.status)}" data-act="task-status" data-id="${esc(t.id)}" data-key="st-${esc(t.id)}" title="Change status (now ${STATUS_LABEL[t.status]})">${STATUS_LABEL[t.status]}</button>`}
         ${bits.join('')}
       </div>
     </div>
     <div class="acts">
-      ${canAgent ? `<button class="icon-btn hov" data-act="task-agent" data-id="${t.id}" data-key="ag-${t.id}" aria-label="Hand “${esc(t.title)}” to an agent" title="Hand to an agent">${icon('agent')}</button>` : ''}
-      ${done ? '' : `<button class="icon-btn${t.focus ? ' on' : ' hov'}" data-act="task-focus" data-id="${t.id}" data-key="fo-${t.id}" aria-pressed="${t.focus}" aria-label="${t.focus ? 'Unpin from' : 'Pin to'} Focus" title="${t.focus ? 'Unpin from' : 'Pin to'} Focus">${icon('star')}</button>`}
+      ${canAgent ? `<button class="icon-btn hov" data-act="task-agent" data-id="${esc(t.id)}" data-key="ag-${esc(t.id)}" aria-label="Hand “${esc(t.title)}” to an agent" title="Hand to an agent">${icon('agent')}</button>` : ''}
+      ${done ? '' : `<button class="icon-btn${t.focus ? ' on' : ' hov'}" data-act="task-focus" data-id="${esc(t.id)}" data-key="fo-${esc(t.id)}" aria-pressed="${t.focus}" aria-label="${t.focus ? 'Unpin from' : 'Pin to'} Focus" title="${t.focus ? 'Unpin from' : 'Pin to'} Focus">${icon('star')}</button>`}
     </div>
   </li>`
 }
@@ -356,7 +376,7 @@ function renderRecent(i: number, total: number): string {
     const p = project(resume.projectId)
     body += `<div class="resume">
       <div><div class="eyebrow">Pick up where you left off</div><div class="t">${esc(clip(resume.text, 110))}</div>
-      <div class="meta">${resume.running ? '<span class="live">Running</span>' : ''}<span>${esc(person(resume.who).name)}</span>${resume.sub ? `<span class="sep"></span><span>${esc(resume.sub)}</span>` : ''}${p ? `<span class="sep"></span><span>${esc(p.name)}</span>` : ''}<span class="sep"></span><time title="${abs(resume.at)}">${rel(resume.at)}</time></div></div>
+      <div class="meta">${resume.running ? '<span class="live">Running</span>' : ''}<span>${esc(person(resume.who).name)}</span>${resume.sub ? `<span class="sep"></span><span>${esc(resume.sub)}</span>` : ''}${p ? `<span class="sep"></span><span>${esc(p.name)}</span>` : ''}<span class="sep"></span><time title="${esc(abs(resume.at))}">${esc(rel(resume.at))}</time></div></div>
       ${resume.workspaceId ? `<button class="btn sm" data-act="ws-open" data-id="${esc(resume.workspaceId)}" data-key="resume">${icon('open', 14)}Open</button>` : ''}
     </div>`
   }
@@ -368,10 +388,10 @@ function renderRecent(i: number, total: number): string {
       .map((m) => {
         const p = project(m.projectId)
         const k = person(m.who).kind
-        return `<li class="tl"><span class="ico ${m.kind === 'session' ? 'agent' : m.kind === 'done' ? 'done' : m.kind === 'blocker' ? 'blocker' : k}">${icon(iconFor(m), 15)}</span>
+        return `<li class="tl"><span class="ico ${esc(m.kind === 'session' ? 'agent' : m.kind === 'done' ? 'done' : m.kind === 'blocker' ? 'blocker' : k)}">${icon(iconFor(m), 15)}</span>
           <div><div class="txt">${m.kind === 'done' ? 'Finished: ' : ''}${esc(clip(m.text, 120))}</div>
           <div class="meta">${m.running ? '<span class="live">Running</span>' : ''}<span>${esc(person(m.who).name)}</span>${p ? `<span class="sep"></span><span>${esc(p.name)}</span>` : m.sub ? `<span class="sep"></span><span>${esc(m.sub)}</span>` : ''}</div></div>
-          <time title="${abs(m.at)}">${rel(m.at)}</time></li>`
+          <time title="${esc(abs(m.at))}">${esc(rel(m.at))}</time></li>`
       })
       .join('')}</ul>`
   }
@@ -393,21 +413,21 @@ function renderProjects(i: number, total: number): string {
       const next = p.next || nextTask?.title || ''
       const linked = orcaProjectFor(p)
       const running = state.orca.workspaces.some((w) => w.projectId === p.orcaProjectId && w.state === 'working')
-      return `<article class="card ${p.status}${state.projectFilter === p.id ? ' selected' : ''}">
+      return `<article class="card ${esc(p.status)}${state.projectFilter === p.id ? ' selected' : ''}">
         <div class="card-head">
           <div><h3>${esc(p.name)}</h3><div class="phase">${p.phase ? esc(p.phase) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
-          <button class="space-tag" data-act="project-space" data-id="${p.id}" data-key="ps-${p.id}" title="Move to the other space"><span class="dot ${esc(p.space || '')}"></span>${esc(spaceName(p.space))}</button>
+          <button class="space-tag" data-act="project-space" data-id="${esc(p.id)}" data-key="ps-${esc(p.id)}" title="Move to the other space"><span class="dot ${esc(p.space || '')}"></span>${esc(spaceName(p.space))}</button>
         </div>
         <div><div class="bar ${esc(p.space || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(p.name)} progress"><i style="width:${pct}%"></i></div>
           <div class="meta" style="margin-top:4px"><span>${done}/${tasks.length} done</span><span class="sep"></span><span>${open} open</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
         ${next ? `<div class="next"><b>Next</b>${esc(clip(next, 90))}</div>` : ''}
         <div class="card-foot">
-          <span title="${at ? abs(at) : ''}">${at ? `Touched ${rel(at)}` : ''}</span>
+          <span title="${esc(at ? abs(at) : '')}">${at ? `Touched ${rel(at)}` : ''}</span>
           <span class="w-actions">
-            <button class="icon-btn" data-act="project-filter" data-id="${p.id}" data-key="pf-${p.id}" aria-pressed="${state.projectFilter === p.id}" aria-label="Show ${esc(p.name)} tasks" title="Show its tasks">${icon('flag')}</button>
-            <button class="icon-btn" data-act="task-new" data-id="${p.id}" data-key="pn-${p.id}" aria-label="Add a task to ${esc(p.name)}" title="Add task">${icon('plus')}</button>
-            ${linked ? `<button class="icon-btn" data-act="project-open" data-id="${esc(p.orcaProjectId)}" data-key="po-${p.id}" aria-label="Open ${esc(p.name)} in Orca" title="Open in Orca">${icon('open')}</button>` : ''}
-            <button class="icon-btn" data-act="project-edit" data-id="${p.id}" data-key="pe-${p.id}" aria-label="Edit ${esc(p.name)}" title="Edit project">${icon('edit')}</button>
+            <button class="icon-btn" data-act="project-filter" data-id="${esc(p.id)}" data-key="pf-${esc(p.id)}" aria-pressed="${state.projectFilter === p.id}" aria-label="Show ${esc(p.name)} tasks" title="Show its tasks">${icon('flag')}</button>
+            <button class="icon-btn" data-act="task-new" data-id="${esc(p.id)}" data-key="pn-${esc(p.id)}" aria-label="Add a task to ${esc(p.name)}" title="Add task">${icon('plus')}</button>
+            ${linked ? `<button class="icon-btn" data-act="project-open" data-id="${esc(p.orcaProjectId)}" data-key="po-${esc(p.id)}" aria-label="Open ${esc(p.name)} in Orca" title="Open in Orca">${icon('open')}</button>` : ''}
+            <button class="icon-btn" data-act="project-edit" data-id="${esc(p.id)}" data-key="pe-${esc(p.id)}" aria-label="Edit ${esc(p.name)}" title="Edit project">${icon('edit')}</button>
           </span>
         </div>
       </article>`
@@ -458,7 +478,7 @@ function renderOutstanding(i: number, total: number): string {
     )
     .join('')
   const pf = project(state.projectFilter)
-  const head = `<div class="filters">${filters}${pf ? `<button class="btn sm" data-act="project-filter" data-id="${pf.id}" data-key="pf-clear">${esc(pf.name)} <span aria-hidden="true">✕</span><span class="sr">(clear project filter)</span></button>` : ''}</div>`
+  const head = `<div class="filters">${filters}${pf ? `<button class="btn sm" data-act="project-filter" data-id="${esc(pf.id)}" data-key="pf-clear">${esc(pf.name)} <span aria-hidden="true">✕</span><span class="sr">(clear project filter)</span></button>` : ''}</div>`
   const groupHtml = [...groups.entries()]
     .map(([pid, list]) => {
       const p = project(pid)
@@ -479,11 +499,11 @@ function renderInbox(i: number, total: number): string {
           const p = project(idea.projectId)
           return `<li class="row">
             <span style="color:var(--muted-fg)">${icon('bulb', 15)}</span>
-            <div class="main"><button class="t" data-act="idea-edit" data-id="${idea.id}" data-key="i-${idea.id}">${esc(idea.text)}</button>
-              <div class="meta">${whoHtml(idea.by)}<span class="sep"></span><time title="${abs(idea.createdAt)}">${rel(idea.createdAt)}</time>${p ? `<span class="sep"></span><span>${esc(p.name)}</span>` : idea.space ? `<span class="sep"></span><span>${esc(spaceName(idea.space))}</span>` : ''}</div></div>
+            <div class="main"><button class="t" data-act="idea-edit" data-id="${esc(idea.id)}" data-key="i-${esc(idea.id)}">${esc(idea.text)}</button>
+              <div class="meta">${whoHtml(idea.by)}<span class="sep"></span><time title="${esc(abs(idea.createdAt))}">${esc(rel(idea.createdAt))}</time>${p ? `<span class="sep"></span><span>${esc(p.name)}</span>` : idea.space ? `<span class="sep"></span><span>${esc(spaceName(idea.space))}</span>` : ''}</div></div>
             <div class="acts">
-              <button class="icon-btn" data-act="idea-promote" data-id="${idea.id}" data-key="ip-${idea.id}" aria-label="Make “${esc(clip(idea.text, 40))}” a task" title="Make it a task">${icon('arrowRight')}</button>
-              <button class="icon-btn hov" data-act="idea-archive" data-id="${idea.id}" data-key="ia-${idea.id}" aria-label="Archive idea" title="Archive">${icon('archive')}</button>
+              <button class="icon-btn" data-act="idea-promote" data-id="${esc(idea.id)}" data-key="ip-${esc(idea.id)}" aria-label="Make “${esc(clip(idea.text, 40))}” a task" title="Make it a task">${icon('arrowRight')}</button>
+              <button class="icon-btn hov" data-act="idea-archive" data-id="${esc(idea.id)}" data-key="ia-${esc(idea.id)}" aria-label="Archive idea" title="Archive">${icon('archive')}</button>
             </div></li>`
         })
         .join('')}</ul>`
@@ -527,27 +547,33 @@ function setKind(kind: 'idea' | 'task' | 'log') {
 
 function renderCaptureOptions() {
   const sel = $<HTMLSelectElement>('#capture-project')
+  if (document.activeElement === sel) return
   const keep = sel.value
   const projects = state.data.projects.filter((p: any) => p.status !== 'done' && (space() === 'all' || p.space === space()))
   sel.innerHTML =
     `<option value="">${space() === 'all' ? 'No project' : `${esc(spaceName(space()))} (no project)`}</option>` +
-    projects.map((p: any) => `<option value="${p.id}">${esc(p.name)}</option>`).join('')
+    projects.map((p: any) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')
   sel.value = projects.some((p: any) => p.id === keep) ? keep : state.projectFilter && projects.some((p: any) => p.id === state.projectFilter) ? state.projectFilter : ''
 }
 
+let capturing = false
 async function capture() {
+  if (capturing || !state.data) return
   const input = $<HTMLInputElement>('#capture-text')
   const text = input.value.trim()
   if (!text) return
   const projectId = $<HTMLSelectElement>('#capture-project').value || undefined
   const sp = !projectId && space() !== 'all' ? space() : undefined
-  const r =
-    state.kind === 'idea'
-      ? await op('addIdea', { text, projectId, space: sp }, 'Idea captured')
-      : state.kind === 'task'
-        ? await op('addTask', { title: text, projectId, space: sp }, 'Task added')
-        : await op('log', { text, projectId, space: sp, kind: 'progress' }, 'Logged')
-  if (r) input.value = ''
+  capturing = true
+  try {
+    const r =
+      state.kind === 'idea'
+        ? await op('addIdea', { text, projectId, space: sp }, 'Idea captured')
+        : state.kind === 'task'
+          ? await op('addTask', { title: text, projectId, space: sp }, 'Task added')
+          : await op('log', { text, projectId, space: sp, kind: 'progress' }, 'Logged')
+    if (r && input.value.trim() === text) input.value = ''
+  } finally { capturing = false }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -555,14 +581,25 @@ async function capture() {
 
 function openDialog(html: string, onSubmit: (f: FormData, submitter: string) => Promise<boolean | void>) {
   const dlg = $<HTMLDialogElement>('#dlg')
-  dlg.innerHTML = `<form method="dialog">${html}</form>`
+  dlg.innerHTML = `<form method="dialog">${html}<div id="dialog-error" role="alert"></div></form>`
+  dlg.setAttribute('aria-labelledby', 'dialog-title')
+  const heading = dlg.querySelector('h2')
+  if (heading) heading.id = 'dialog-title'
+  let submitting = false
   const form = dlg.querySelector('form')!
   form.addEventListener('submit', async (e) => {
     e.preventDefault()
     const submitter = ((e as SubmitEvent).submitter as HTMLButtonElement | null)?.value || 'save'
     if (submitter === 'cancel') return dlg.close()
-    const keep = await onSubmit(new FormData(form), submitter)
-    if (keep !== true) dlg.close()
+    if (submitting) return
+    submitting = true
+    dialogSaveFailed = false
+    try {
+      const keep = await onSubmit(new FormData(form), submitter)
+      if (keep !== true && !dialogSaveFailed) dlg.close()
+    } catch (error) {
+      $('#dialog-error').textContent = (error as Error).message
+    } finally { submitting = false }
   })
   dlg.showModal()
   dlg.querySelector<HTMLElement>('input, textarea, select')?.focus()
@@ -590,7 +627,7 @@ function editTask(id: string | null, presetProject?: string) {
      <div class="field"><label for="f-assignee">Who’s on it</label><select id="f-assignee" name="assignee">${peopleOptions(t.assignee || 'me')}</select></div>
      <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" name="notes">${esc(t.notes)}</textarea></div>
      <label class="meta"><input type="checkbox" name="focus" ${t.focus ? 'checked' : ''}> Pin to Focus</label>
-     ${id ? `<div class="meta">Added by ${whoHtml(t.by)} · ${abs(t.createdAt)}</div>` : ''}
+     ${id ? `<div class="meta">Added by ${whoHtml(t.by)} · ${esc(abs(t.createdAt))}</div>` : ''}
      ${foot(id ? 'Delete' : undefined)}`,
     async (f, action) => {
       if (action === 'delete') return void (await op('deleteTask', { id }, 'Task deleted'))
@@ -657,7 +694,7 @@ function editIdea(id: string) {
        <div class="field"><label for="i-project">Project</label><select id="i-project" name="projectId">${projectOptions(idea.projectId)}</select></div>
        <div class="field"><label for="i-space">Space</label><select id="i-space" name="space">${spaceOptions(idea.space, 'Any')}</select></div>
      </div>
-     <div class="meta">From ${whoHtml(idea.by)} · ${abs(idea.createdAt)}</div>
+     <div class="meta">From ${whoHtml(idea.by)} · ${esc(abs(idea.createdAt))}</div>
      ${foot('Delete')}`,
     async (f, action) => {
       if (action === 'delete') return void (await op('deleteIdea', { id }, 'Idea deleted'))
@@ -735,9 +772,9 @@ async function onAction(el: HTMLElement) {
       return editTask(null, id)
     case 'task-agent': {
       const t = state.data.tasks.find((x: any) => x.id === id)
-      if (!confirm(`Start an agent on “${t.title}” in this project’s latest Orca workspace?`)) return
+      if (!confirm(`Start an agent on “${t.title}” in this project’s latest Orca workspace?${t.notes ? `\n\nReview task notes:\n${t.notes}` : ''}`)) return
       const r = await request('dash.sendToAgent', { taskId: id })
-      toast(r.started ? 'Agent started. It will update the dashboard as it goes.' : r.message || 'Could not start an agent')
+      toast(r.message || (r.started ? 'Agent started. It will update the dashboard as it goes.' : 'Could not start an agent'))
       return
     }
     case 'idea-promote':
@@ -759,7 +796,7 @@ async function onAction(el: HTMLElement) {
     case 'project-filter':
       state.projectFilter = state.projectFilter === id ? null : id
       render()
-      return document.querySelector('.w-outstanding')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      return document.querySelector('.w-outstanding')?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' })
     case 'project-open':
     case 'ws-open': {
       const r = await request('dash.openWorkspace', act === 'ws-open' ? { workspaceId: id } : { orcaProjectId: id })
@@ -799,13 +836,23 @@ function scheduleReload() {
   reloadTimer = setTimeout(() => void load(), 150)
 }
 
-export function start(view: View): void {
+export function start(view: View): () => void {
+  const controller = new AbortController()
+  const { signal } = controller
+  state.data = null
+  state.file = ''
+  state.error = ''
+  state.pendingRender = false
+  state.projectFilter = null
+  state.customize = false
+  state.filter = 'all'
+  state.kind = 'idea'
   state.view = view
   document.body.classList.add(view)
   const style = document.createElement('style')
   style.textContent = css
   document.head.append(style)
-  document.body.innerHTML = `<div class="shell"><header class="top" id="top"></header><div id="capture"></div><main id="root" class="grid"></main></div><dialog id="dlg" aria-label="Edit"></dialog><div id="toast" aria-live="polite"></div>`
+  document.body.innerHTML = `<div class="shell"><header class="top" id="top"></header><div id="capture"></div><main id="root" class="grid" tabindex="-1"></main></div><dialog id="dlg" aria-label="Edit"></dialog><div id="toast" aria-live="polite"></div>`
   buildCapture()
   render()
 
@@ -813,12 +860,12 @@ export function start(view: View): void {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')
     if (!el || el.matches('input[type=checkbox]') || el.matches('input[type=text]')) return
     e.preventDefault()
-    void onAction(el)
-  })
+    void onAction(el).catch((error) => toast(error.message))
+  }, { signal })
   document.addEventListener('change', (e) => {
     const el = e.target as HTMLElement
-    if (el.matches('input[type=checkbox][data-act]')) void onAction(el)
-  })
+    if (el.matches('input[type=checkbox][data-act]')) void onAction(el).catch((error) => toast(error.message))
+  }, { signal })
   document.addEventListener('keydown', (e) => {
     const target = e.target as HTMLElement
     if (target.matches('#quick-task') && e.key === 'Enter') {
@@ -828,11 +875,20 @@ export function start(view: View): void {
       if (!title) return
       const projectId = state.projectFilter || undefined
       const sp = !projectId && space() !== 'all' ? space() : undefined
-      input.value = ''
-      void op('addTask', { title, projectId, space: sp }, 'Task added').then(() => $<HTMLInputElement>('#quick-task')?.focus())
+      if (input.dataset.saving) return
+      input.dataset.saving = '1'
+      void op('addTask', { title, projectId, space: sp }, 'Task added').then((result) => {
+        delete input.dataset.saving
+        if (result && input.value.trim() === title) {
+          input.value = ''
+          input.blur()
+          render()
+          $<HTMLInputElement>('#quick-task')?.focus()
+        }
+      })
       return
     }
-    if (e.altKey && ['1', '2', '3'].includes(e.key) && !e.metaKey && !e.ctrlKey) {
+    if (!$<HTMLDialogElement>('#dlg').open && e.altKey && ['1', '2', '3'].includes(e.key) && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       return setKind((['idea', 'task', 'log'] as const)[Number(e.key) - 1])
     }
@@ -841,21 +897,31 @@ export function start(view: View): void {
       e.preventDefault()
       $<HTMLInputElement>('#capture-text').focus()
     }
-  })
+  }, { signal })
   document.addEventListener('focusout', () => {
     setTimeout(() => {
-      if (state.pendingRender) render()
+      if (!signal.aborted && state.pendingRender) render()
     }, 0)
-  })
+  }, { signal })
 
-  orca.plugin.on('dash.changed', scheduleReload)
-  orca.plugin.on('orca.changed', scheduleReload)
+  const dataEvents = orca.plugin.on('dash.changed', scheduleReload)
+  const orcaEvents = orca.plugin.on('orca.changed', scheduleReload)
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) scheduleReload()
-  })
+  }, { signal })
   // Relative times ("5m ago") stay honest without refetching.
-  setInterval(() => {
+  const clock = setInterval(() => {
     if (!document.hidden && state.data) render()
   }, 60_000)
   void load()
+  return () => {
+    controller.abort()
+    dataEvents.dispose()
+    orcaEvents.dispose()
+    clearInterval(clock)
+    clearTimeout(reloadTimer)
+    clearTimeout(toastTimer)
+    ++loadSequence
+    style.remove()
+  }
 }
