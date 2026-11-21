@@ -4,6 +4,55 @@ A personal command centre built into [Orca](https://github.com/stablyai/orca) as
 what you worked on last, where each project stands, what's outstanding, and an inbox for ideas. It
 splits **Day work** from **Home & side** projects, and your bots and agents can write to it.
 
+## Install
+
+Needs Orca 1.4.259 or newer, with plugins turned on (Settings → Plugins → *Turn on plugins*).
+
+```sh
+# 1. Install. Orca first shows the access it asks for and prints an approval fingerprint.
+orca plugin install TonyKey/orca-dashboard-os
+
+# 2. Read the access list. If you're happy with it, re-run with the fingerprint it printed.
+orca plugin install TonyKey/orca-dashboard-os --approve ap1-…
+
+# 3. Let Orca open the full-width dashboard (its launcher file must sit inside an Orca folder).
+mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder
+```
+
+Then, in Orca:
+
+1. Open the **Dashboard** panel in the right sidebar (gauge icon).
+2. Run **Dashboard OS: Install dash CLI** from the command palette, so you, your bots and your
+   agents can use `dash` in any terminal. If it says `~/.local/bin` isn't on your PATH, add it.
+3. Under **Projects**, sort your Orca projects into *Day work* or *Home & side*.
+4. Press **⌥⌘D** for the full dashboard.
+
+**What it asks for, and why:** it runs a Node worker on your machine (to read and write
+`~/orca/dashboard/dashboard.json`). It reads your projects, workspaces and agent status (*Last worked
+on*, *Projects*). It reads the titles of your past agent sessions, never their content. It opens
+workspaces and files (*Open* buttons and the full view), and starts agents (the hand-to-agent button
+only, after you confirm). Your dashboard data never leaves your machine.
+
+**Updating:** `orca plugin update local.dashboard-os` won't apply. Use
+`orca plugin update TonyKey.dashboard-os` (or `--all`). New access always asks for approval again.
+
+### Or let your agent install it
+
+Paste this into Claude, Codex or any agent running in an Orca terminal:
+
+> Install the Dashboard OS Orca plugin for me. Run `orca plugin install TonyKey/orca-dashboard-os --json`.
+> It will stop with `approval_required`: show me the access it lists and the publisher, and wait for my
+> OK. Only then re-run it with the `--approve` fingerprint Orca printed (never invent one). Next run
+> `mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder`, then
+> `orca plugin open TonyKey.dashboard-os --panel dashboard`. Tell me to run *Dashboard OS: Install dash CLI*
+> from Orca's command palette. Finally, read `docs/BOTS.md` in the plugin's repository
+> (https://github.com/TonyKey/orca-dashboard-os) and summarise how my bots should use `dash`.
+
+### Brief your bots
+
+Send each Orca bot `docs/BOTS.md` with its identity, e.g. `--by "bot:Project Manager"`. They then add
+ideas to your inbox, record agreed tasks and log decisions, and everything shows up live.
+
 ## Where it shows up
 
 | Surface | How to get there |
@@ -12,6 +61,7 @@ splits **Day work** from **Home & side** projects, and your bots and agents can 
 | **Full dashboard** in the main area | ⌥⌘D, the status bar item, *Dashboard OS: Open full dashboard*, or the expand button in the panel |
 | **Status bar**: `2 focus · 3 inbox` | Bottom bar. It turns amber when something is blocked |
 | **CLI** for you, bots and agents | `dash brief`, `dash idea "…"`, … (see [docs/BOTS.md](docs/BOTS.md)) |
+| **Palette** | *Dashboard OS: Open full dashboard* · *Dashboard OS: Install dash CLI* |
 
 ## What's on it
 

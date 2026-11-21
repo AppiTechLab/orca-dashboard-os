@@ -99,3 +99,14 @@ test('store: brief splits by space and ranks focus first', () => {
   assert.deepEqual(work.focus.map((t: any) => t.id), ['t2'])
   assert.deepEqual(store.brief(data, { space: 'home' }).focus.map((t: any) => t.id), ['t3'])
 })
+
+test('installCli links dash into a bin folder and refuses to clobber a real file', () => {
+  const bin = tempDir()
+  const first = main.installCli(bin)
+  assert.equal(first.installed, true, first.message)
+  assert.equal(fs.realpathSync(path.join(bin, 'dash')), fs.realpathSync(main.CLI_PATH))
+  assert.equal(main.installCli(bin).installed, true) // re-linking is fine
+  const other = tempDir()
+  fs.writeFileSync(path.join(other, 'dash'), 'someone else')
+  assert.equal(main.installCli(other).installed, false)
+})

@@ -4,6 +4,13 @@
   "name": "Dashboard OS",
   "version": "0.1.0",
   "description": "A personal command centre in Orca: what you worked on last, where each project stands, what is outstanding, and an idea inbox. Split between day work and home/side projects, and writable by your bots and agents.",
+  "author": {
+    "name": "TonyKey",
+    "url": "https://github.com/TonyKey"
+  },
+  "repository": "https://github.com/TonyKey/orca-dashboard-os",
+  "homepage": "https://github.com/TonyKey/orca-dashboard-os#readme",
+  "license": "MIT",
   "engines": {
     "orca": ">=1.4.259"
   },
@@ -24,7 +31,9 @@
       {
         "id": "dashboard-full",
         "title": "Dashboard",
-        "extensions": [".orcadash"],
+        "extensions": [
+          ".orcadash"
+        ],
         "entry": "ui/editor.ts",
         "frame": "isolated"
       }
@@ -33,6 +42,10 @@
       {
         "id": "dashboard.open",
         "title": "Dashboard OS: Open full dashboard"
+      },
+      {
+        "id": "dashboard.installCli",
+        "title": "Dashboard OS: Install dash CLI (for bots and agents)"
       }
     ],
     "keybindings": [
@@ -51,9 +64,15 @@
       }
     ],
     "events": [
-      { "on": "workspace.created" },
-      { "on": "workspace.removed" },
-      { "on": "agent.status.changed" }
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      },
+      {
+        "on": "agent.status.changed"
+      }
     ],
     "settings": [
       {
@@ -73,12 +92,26 @@
     ]
   },
   "capabilities": [
-    { "kind": "storage:own" },
-    { "kind": "settings:own" },
-    { "kind": "workspace:read" },
-    { "kind": "workspace:write" },
-    { "kind": "agent:read" },
-    { "kind": "agent:launch" },
-    { "kind": "history:read" }
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "history:read"
+    }
   ]
 }

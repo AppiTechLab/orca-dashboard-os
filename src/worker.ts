@@ -2,12 +2,41 @@
 // snapshot of Orca, watches the file so CLI / bot / agent writes appear at once, and keeps the
 // status bar item current. A status bar item keeps this worker running while the plugin is on.
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
 import type { OrcaSnapshot } from './protocol'
 
 const SNAPSHOT_TTL = 4000
+/** bin/dash.mjs inside this plugin's own folder, wherever Orca installed it. */
+export const CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'dash.mjs')
+
+/** Links the dash CLI into ~/.local/bin so people, bots and agents can run `dash`. */
+export function installCli(binDir = path.join(os.homedir(), '.local', 'bin')): { installed: boolean; message: string } {
+  if (!fs.existsSync(CLI_PATH)) return { installed: false, message: `Cannot find the CLI at ${CLI_PATH}.` }
+  fs.mkdirSync(binDir, { recursive: true })
+  const link = path.join(binDir, 'dash')
+  try {
+    const existing = fs.lstatSync(link)
+    if (!existing.isSymbolicLink()) {
+      return { installed: false, message: `${link} exists and is not a Dashboard OS link; leaving it alone.` }
+    }
+    fs.rmSync(link)
+  } catch {
+    // Nothing there yet.
+  }
+  fs.chmodSync(CLI_PATH, 0o755)
+  fs.symlinkSync(CLI_PATH, link)
+  const onPath = (process.env.PATH || '').split(path.delimiter).includes(binDir)
+  return {
+    installed: true,
+    message: onPath
+      ? `Installed: run \`dash help\` in any terminal.`
+      : `Installed ${link}. Add ${binDir} to your PATH (e.g. in ~/.zshrc: export PATH="$HOME/.local/bin:$PATH"), then run \`dash help\`.`
+  }
+}
 let stop: (() => void) | null = null
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -220,7 +249,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const ws = latestWorkspace(snap, project.orcaProjectId)
     if (!ws) return { started: false, message: 'No Orca workspace for this project yet.' }
     const agent = await agentName()
-    const cli = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'bin', 'dash.mjs')
+    const cli = CLI_PATH
     const prompt = [
       `Task from my Dashboard OS (project "${project.name}"): ${task.title}`,
       task.notes ? `Notes: ${task.notes}` : '',
@@ -238,6 +267,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     void changed()
     return { started: true }
   })
+
+  orca.panels.handle('dash.installCli', async () => installCli())
+  orca.commands.register('dashboard.installCli', async () => installCli().message)
 
   orca.commands.register('dashboard.open', async () => {
     const r = await openFull()

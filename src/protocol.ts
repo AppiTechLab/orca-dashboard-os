@@ -37,6 +37,8 @@ declare module 'orca' {
     'dash.openFull': { input: {}; output: { opened: boolean; message?: string } }
     /** Shows a project's most recent workspace in Orca. */
     'dash.openWorkspace': { input: { orcaProjectId?: string; workspaceId?: string }; output: { opened: boolean; message?: string } }
+    /** Links the dash CLI into ~/.local/bin. */
+    'dash.installCli': { input: {}; output: { installed: boolean; message: string } }
     /** Starts an agent on a task in that project's most recent workspace. */
     'dash.sendToAgent': { input: { taskId: string }; output: { started: boolean; message?: string } }
   }
