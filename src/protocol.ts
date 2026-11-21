@@ -9,6 +9,7 @@ export interface OrcaSnapshot {
     id: string
     name: string
     projectId: string | null
+    hostId?: string | null
     branch: string | null
     path: string
     state: string | null
@@ -32,7 +33,7 @@ declare module 'orca' {
     /** The dashboard data plus a live snapshot of Orca. */
     'dash.get': { input: { view: View }; output: { data: any; orca: OrcaSnapshot; file: string } }
     /** Runs one store operation (addTask, updateIdea, ...) and answers the new data. */
-    'dash.op': { input: { op: string; args: Record<string, unknown> }; output: { result: any; data: any } }
+    'dash.op': { input: { op: string; args: Record<string, unknown> }; output: { result: any; data: any; file: string } }
     /** Opens the full dashboard in Orca's main area. */
     'dash.openFull': { input: {}; output: { opened: boolean; message?: string } }
     /** Shows a project's most recent workspace in Orca. */
