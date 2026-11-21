@@ -92,8 +92,13 @@ function lastActivity(p: any): number {
 // ---------------------------------------------------------------------------------------------
 // worker calls
 
+/** Orca only accepts plain JSON: drop `undefined` fields (e.g. "No project") before sending. */
+export function toJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value ?? {}))
+}
+
 async function request<T = any>(name: string, input: unknown): Promise<T> {
-  return (await (orca.plugin.request as any)(name, input)) as T
+  return (await (orca.plugin.request as any)(name, toJson(input))) as T
 }
 
 async function load(): Promise<void> {
