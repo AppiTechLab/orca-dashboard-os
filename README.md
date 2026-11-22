@@ -33,8 +33,8 @@ on*, *Projects*). It reads the titles of your past agent sessions, never their c
 workspaces and files (*Open* buttons and the full view), and starts agents (the hand-to-agent button
 only, after you confirm). Your dashboard data never leaves your machine.
 
-**Updating:** `orca plugin update local.dashboard-os` won't apply. Use
-`orca plugin update TonyKey.dashboard-os` (or `--all`). New access always asks for approval again.
+**Updating:** `orca plugin update tonykey.dashboard-os` (or `--all`). New access always asks for
+approval again.
 
 ### Or let your agent install it
 
@@ -44,7 +44,7 @@ Paste this into Claude, Codex or any agent running in an Orca terminal:
 > It will stop with `approval_required`: show me the access it lists and the publisher, and wait for my
 > OK. Only then re-run it with the `--approve` fingerprint Orca printed (never invent one). Next run
 > `mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder`, then
-> `orca plugin open TonyKey.dashboard-os --panel dashboard`. Tell me to run *Dashboard OS: Install dash CLI*
+> `orca plugin open tonykey.dashboard-os --panel dashboard`. Tell me to run *Dashboard OS: Install dash CLI*
 > from Orca's command palette. Finally, read `docs/BOTS.md` in the plugin's repository
 > (https://github.com/TonyKey/orca-dashboard-os) and summarise how my bots should use `dash`.
 
