@@ -97,9 +97,9 @@ test('the same branch in two repositories takes the latest workspace and that re
 test('merge request match ignores a trailing slash and host case, and the newest wins', () => {
   const row = rowOf({
     groups: group(feat()), orca: snap([ws('a', 'repo:1', 'feat/search')]),
-    mergeRequests: [mr({ iid: 1, repoUrl: 'https://GitLab.com/example/one/', updatedAt: 1 }), mr({ iid: 2, updatedAt: 5 }), mr({ iid: 3, sourceBranch: 'other', updatedAt: 99 })]
+    mergeRequests: [mr({ iid: 1, repoUrl: 'https://GitLab.com/example/one/', updatedAt: 9 }), mr({ iid: 2, updatedAt: 5 }), mr({ iid: 3, sourceBranch: 'other', updatedAt: 99 })]
   })
-  assert.equal(row.mergeRequest.iid, 2)
+  assert.equal(row.mergeRequest.iid, 1)
 })
 
 test('without a workspace any linked repository\'s merge request counts, other repositories do not', () => {
@@ -127,6 +127,7 @@ test('issue state comes from the synced task naming the same repository and numb
   assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/4' } }]), 'closed')
   assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/5' } }]), null)
   assert.equal(issueOf([{ status: 'done', gitlab: { url: R2 + '/-/issues/4' } }]), null)
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '//-/issues/4' } }]), 'closed')
   assert.equal(issueOf([]), null)
   assert.equal(rowOf({ groups: group(feat()) }).issue, null)
 })
@@ -148,6 +149,7 @@ test('canStart and canResume follow the rules', () => {
   assert.equal(r({ feature: { state: '🚀' } }).canStart, false)
   assert.equal(r({ mrs: [mr({ state: 'merged' })] }).canStart, false)
   assert.equal(r({ orca: orca('working') }).canStart, false)
+  assert.equal(r({ orca: orca('permission') }).canStart, false)
   assert.equal(r({ orca: orca('permission') }).canResume, false)
   assert.equal(r({ orca: orca('done') }).canStart, true)
   assert.equal(r({ orca: orca('done') }).canResume, true)
@@ -169,6 +171,7 @@ test('startIn lists the linked Orca projects that exist, and suggested prefers t
   assert.equal(rowOf({ project: { ...one, orcaProjectId: null }, groups: group(feat()) }).suggested, null)
   const withWs = rowOf({ ...base, orca: snap([ws('a', 'repo:1', 'feat/search')]) })
   assert.deepEqual(withWs.startIn, [])
+  assert.equal(withWs.suggested, null)
 })
 
 test('repo is named only when several Orca projects are linked', () => {
@@ -212,4 +215,26 @@ test('group order and done rows are kept as the wiki gives them', () => {
   assert.equal(out[0].note, 'n')
   assert.equal(out[0].rows[0].key, 'name:z')
   assert.equal(out[0].rows[0].workspace, null)
+})
+
+test('a feature with no branch and no saved workspace has no workspace and no merge request', () => {
+  const row = rowOf({
+    groups: group(feat({ branch: null })),
+    orca: snap([ws('a', 'repo:1', null)]),
+    mergeRequests: [mr({ sourceBranch: null }), mr({ sourceBranch: '' })]
+  })
+  assert.equal(row.workspace, null)
+  assert.equal(row.mergeRequest, null)
+})
+
+test('two features saved to one workspace: only the first gets it', () => {
+  const a = feat({ name: 'A', url: 'u/a', branch: null })
+  const b = feat({ name: 'B', url: 'u/b', branch: null })
+  const rows = join({
+    project: { ...one, featureWorkspaces: { 'u/a': 'w', 'u/b': 'w' } },
+    groups: group(a, b),
+    orca: snap([ws('w', 'repo:1', 'x')])
+  })[0].rows
+  assert.equal(rows[0].workspace.id, 'w')
+  assert.equal(rows[1].workspace, null)
 })
