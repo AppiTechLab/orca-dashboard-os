@@ -37,6 +37,7 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>) {
           data.rev += 1
           return { result, data: structuredClone(data) }
         }
+        if (name === 'dash.syncGitlab') return { added: 0, updated: 0 }
         return { opened: true }
       }
     } }
@@ -151,8 +152,14 @@ test('project, idea, task, layout and space edit paths all send plain JSON', asy
     }
     document.querySelector('[data-act=project-new]').click()
     document.querySelector('#p-name').value = 'Client project'
+    document.querySelector('#p-gitlab').value = 'https://gitlab.com/group/project'
+    document.querySelector('[name=gitlabAutoSync]').checked = true
     await submit()
     assert.equal(data.projects.length, 1)
+    assert.equal(data.projects[0].gitlabAutoSync, true)
+    document.querySelector('[data-act=gitlab-sync]').click()
+    await tick()
+    assert.ok(requests.some((r: any) => r.name === 'dash.syncGitlab' && r.input.projectId === data.projects[0].id))
     document.querySelector('[data-act=task-new]').click()
     document.querySelector('#f-title').value = 'Task from dialog'
     await submit()

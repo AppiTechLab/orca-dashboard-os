@@ -18,6 +18,7 @@ const WIDGETS: Record<WidgetId, { title: string; icon: string }> = {
 }
 const NEXT_STATUS: Record<string, string> = { todo: 'doing', doing: 'blocked', blocked: 'todo', done: 'todo' }
 const STATUS_LABEL: Record<string, string> = { todo: 'To do', doing: 'Doing', blocked: 'Blocked', done: 'Done' }
+const syncingProjects = new Set<string>()
 
 const state = {
   view: 'panel' as View,
@@ -330,6 +331,7 @@ function taskRow(t: any, opts: { showProject?: boolean } = {}): string {
   const bits: string[] = []
   if (opts.showProject !== false && p) bits.push(`<span class="chip"><span class="dot ${esc(p.space || '')}"></span><span>${esc(p.name)}</span></span>`)
   if (t.priority === 'high') bits.push(`<span class="pill high">High</span>`)
+  if (t.gitlab) bits.push(`<span class="chip">GitLab #${esc(t.gitlab.iid)}</span>`)
   if (t.assignee && t.assignee !== 'me') bits.push(whoHtml(t.assignee))
   if (t.notes) bits.push(`<span title="${esc(t.notes)}">${esc(clip(t.notes, 60))}</span>`)
   const done = t.status === 'done'
@@ -421,6 +423,8 @@ function renderProjects(i: number, total: number): string {
         <div><div class="bar ${esc(p.space || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(p.name)} progress"><i style="width:${pct}%"></i></div>
           <div class="meta" style="margin-top:4px"><span>${done}/${tasks.length} done</span><span class="sep"></span><span>${open} open</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
         ${next ? `<div class="next"><b>Next</b>${esc(clip(next, 90))}</div>` : ''}
+        ${p.gitlabUrl ? `<div><button class="btn sm" data-act="gitlab-sync" data-id="${esc(p.id)}" data-key="gs-${esc(p.id)}" ${syncingProjects.has(p.id) ? 'disabled' : ''}>${icon('refresh', 14)}${syncingProjects.has(p.id) ? 'Syncing…' : 'Sync GitLab issues'}</button>
+          ${p.gitlabLastSyncedAt ? `<span class="meta" title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}</span>` : ''}</div>` : ''}
         <div class="card-foot">
           <span title="${esc(at ? abs(at) : '')}">${at ? `Touched ${rel(at)}` : ''}</span>
           <span class="w-actions">
@@ -617,6 +621,10 @@ function editTask(id: string | null, presetProject?: string) {
   if (!t) return
   openDialog(
     `<h2>${id ? 'Edit task' : 'New task'}</h2>
+     ${t.gitlab ? `<div class="field"><b>GitLab #${esc(t.gitlab.iid)}</b>
+       <input readonly aria-label="GitLab issue URL" value="${esc(t.gitlab.url)}">
+       <span class="meta">${[t.gitlab.state, ...(t.gitlab.assignees || []).map((u: string) => '@' + u), t.gitlab.milestone, ...(t.gitlab.labels || []), t.due].filter(Boolean).map(esc).join(' · ')}</span>
+       ${t.gitlab.description ? `<details><summary>Issue description</summary><p style="white-space:pre-wrap">${esc(t.gitlab.description)}</p></details>` : ''}</div>` : ''}
      <div class="field"><label for="f-title">Title</label><input id="f-title" name="title" required value="${esc(t.title)}"></div>
      <div class="fields-2">
        <div class="field"><label for="f-project">Project</label><select id="f-project" name="projectId">${projectOptions(t.projectId)}</select></div>
@@ -662,6 +670,8 @@ function editProject(id: string | null, preset: any = {}) {
      <div class="field"><label for="p-next">Next milestone</label><input id="p-next" name="next" value="${esc(p.next)}" placeholder="Leave blank to show the top open task"></div>
      <div class="field"><label for="p-goal">Goal</label><textarea id="p-goal" name="goal">${esc(p.goal)}</textarea></div>
      <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId">${orcaOpts}</select></div>
+     <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
+     <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues every 15 minutes while Orca is running</label>
      ${foot(id ? 'Delete project' : undefined)}`,
     async (f, action) => {
       if (action === 'delete') {
@@ -676,7 +686,9 @@ function editProject(id: string | null, preset: any = {}) {
         phase: String(f.get('phase') || ''),
         next: String(f.get('next') || ''),
         goal: String(f.get('goal') || ''),
-        orcaProjectId: String(f.get('orcaProjectId') || '') || null
+        orcaProjectId: String(f.get('orcaProjectId') || '') || null,
+        gitlabUrl: String(f.get('gitlabUrl') || '').trim() || null,
+        gitlabAutoSync: f.get('gitlabAutoSync') === 'on'
       }
       if (id) await op('updateProject', { id, patch }, 'Saved')
       else await op('addProject', patch, 'Project added')
@@ -772,7 +784,8 @@ async function onAction(el: HTMLElement) {
       return editTask(null, id)
     case 'task-agent': {
       const t = state.data.tasks.find((x: any) => x.id === id)
-      if (!confirm(`Start an agent on “${t.title}” in this project’s latest Orca workspace?${t.notes ? `\n\nReview task notes:\n${t.notes}` : ''}`)) return
+      const review = [t.gitlab?.description, t.notes].filter(Boolean).join('\n\n')
+      if (!confirm(`Start an agent on “${t.title}” in this project’s latest Orca workspace?${review ? `\n\nReview task details:\n${review}` : ''}`)) return
       const r = await request('dash.sendToAgent', { taskId: id })
       toast(r.message || (r.started ? 'Agent started. It will update the dashboard as it goes.' : 'Could not start an agent'))
       return
@@ -787,6 +800,20 @@ async function onAction(el: HTMLElement) {
       return editProject(null)
     case 'project-edit':
       return editProject(id)
+    case 'gitlab-sync': {
+      if (syncingProjects.has(id)) return
+      syncingProjects.add(id)
+      render()
+      try {
+        const result = await request('dash.syncGitlab', { projectId: id })
+        await load()
+        toast(`GitLab issues synced · ${result.added} added · ${result.updated} updated`)
+      } finally {
+        syncingProjects.delete(id)
+        render()
+      }
+      return
+    }
     case 'project-space': {
       const p = project(id)
       const ids = state.data.spaces.map((s: any) => s.id)

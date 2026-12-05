@@ -72,6 +72,60 @@ test('bad ops fail with a readable message', async () => {
   await worker.deactivate()
 })
 
+test('syncing a linked GitLab project updates the dashboard and notifies open panels', async () => {
+  const dir = tempDir()
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const worker = await mountWorker(main, { host, events: ['workspace.created', 'workspace.removed', 'agent.status.changed'] })
+  const { result } = store.apply(dir, 'addProject', { name: 'Portal', gitlabUrl: 'https://gitlab.example/org/portal' })
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => String(url).endsWith('/user') ? Response.json({ username: 'test' }) :
+    Response.json([{ id: 101, iid: 1, title: 'Fix imports', state: 'opened', updated_at: '2026-01-01T12:00:00Z' }])
+  try {
+    const summary = await worker.request('dash.syncGitlab', { projectId: result.id })
+    assert.deepEqual(summary, { added: 1, updated: 0 })
+    const got: any = await worker.request('dash.get', { view: 'panel' })
+    assert.equal(got.data.tasks[0].projectId, result.id)
+    assert.ok(worker.posts.some((p: any) => p.event === 'dash.changed' && p.payload.rev === got.data.rev))
+  } finally {
+    globalThis.fetch = originalFetch
+    await worker.deactivate()
+  }
+})
+
+test('automatic GitLab sync polls only opted-in, overdue projects and retries a failed project later', async () => {
+  const dir = tempDir()
+  for (const name of ['scheduled', 'failing', 'manual']) {
+    store.apply(dir, 'addProject', { name, gitlabUrl: 'https://gitlab.example/org/' + name, gitlabAutoSync: name !== 'manual' })
+  }
+  const originalFetch = globalThis.fetch
+  const visits: string[] = []
+  globalThis.fetch = async (url) => {
+    const endpoint = new URL(String(url))
+    if (endpoint.pathname.endsWith('/user')) return Response.json({ username: 'test' })
+    visits.push(decodeURIComponent(endpoint.pathname).split('/').at(-2)!)
+    return endpoint.pathname.includes('failing') ? new Response(null, { status: 503 }) : Response.json([])
+  }
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  try {
+    const worker = await mountWorker(main, { host, events: ['workspace.created', 'workspace.removed', 'agent.status.changed'] })
+    await worker.request('dash.get', { view: 'panel' })
+    const waitFor = async (check: () => boolean) => {
+      const deadline = Date.now() + 5000
+      while (!check() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 30))
+      assert.ok(check())
+    }
+    const lastSync = () => store.read(dir).projects.find((p: any) => p.name === 'scheduled').gitlabLastSyncedAt
+    await waitFor(() => Boolean(lastSync()))
+    store.mutate(dir, (data: any) => { data.projects[0].gitlabLastSyncedAt = Date.now() - 16 * 60_000 })
+    await waitFor(() => Date.now() - lastSync() < 60_000)
+    assert.deepEqual(visits.sort(), ['failing', 'scheduled', 'scheduled'])
+    await worker.deactivate()
+  } finally {
+    main.deactivate()
+    globalThis.fetch = originalFetch
+  }
+})
+
 test('hands a task to an agent in the project’s latest workspace', async () => {
   const dir = tempDir()
   const host = mockHost({ settings: { dataDir: dir, agent: 'claude' }, results: orcaResults })

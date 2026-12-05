@@ -31,7 +31,7 @@ Then, in Orca:
 `~/orca/dashboard/dashboard.json`). It reads your projects, workspaces and agent status (*Last worked
 on*, *Projects*). It reads the titles of your past agent sessions, never their content. It opens
 workspaces and files (*Open* buttons and the full view), and starts agents (the hand-to-agent button
-only, after you confirm). Your dashboard data never leaves your machine.
+only, after you confirm). The optional GitLab sync reads issues from a project you link.
 
 **Updating:** `orca plugin update tonykey.dashboard-os` (or `--all`). New access always asks for
 approval again.
@@ -52,6 +52,37 @@ Paste this into Claude, Codex or any agent running in an Orca terminal:
 
 Send each Orca bot `docs/BOTS.md` with its identity, e.g. `--by "bot:Project Manager"`. They then add
 ideas to your inbox, record agreed tasks and log decisions, and everything shows up live.
+
+### Pull tasks from GitLab
+
+Open a dashboard project's editor, paste its **GitLab project URL**, and save. Select
+**Sync GitLab issues** on the project card. Open issues appear under **Outstanding**.
+Closed issues count toward project progress. Click an imported task to see its issue number,
+URL, description, labels, milestone, assignees and due date.
+
+For automatic updates, select **Sync GitLab issues every 15 minutes** in the project editor.
+The worker syncs overdue projects when Orca starts or wakes, even with the dashboard panel closed.
+Each project card shows its last successful sync. After a failed pull, the worker retries in 15 minutes.
+
+Public projects work immediately. For private projects, sign in with `glab auth login`
+and make sure the GitLab CLI is on Orca's PATH. Alternatively, set `DASH_GITLAB_TOKEN` to a personal
+access token with `read_api` access in the environment that starts Orca or runs `dash`.
+Restart Orca after changing its environment. The token is sent only to `gitlab.com` by default.
+For a self-managed instance at the root of an HTTPS host, set `DASH_GITLAB_HOST` to its
+hostname (including the port if needed). With a token, issues assigned to you appear under **Mine**.
+The token stays outside the dashboard file.
+
+Each sync pulls the latest issues into the local dashboard. GitLab changes to an issue's
+title, assignee, due date or open/closed state update the corresponding task fields.
+Focus, priority and task notes stay local. Clearing the project URL disconnects the project
+and keeps previously imported tasks. Dashboard edits stay on your machine.
+
+You can also link an existing project and run a sync from a terminal or scheduled job.
+
+```sh
+dash update-project "Client portal" --gitlab https://gitlab.com/my-group/client-portal
+dash sync-gitlab --project "Client portal"
+```
 
 ## Where it shows up
 

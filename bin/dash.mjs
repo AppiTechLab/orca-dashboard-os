@@ -2,12 +2,14 @@
 // `dash`: the Dashboard OS command line, for you, your Orca bots and any coding agent.
 // Every write lands in the same dashboard.json the Orca panel shows, and the panel updates live.
 import { apply, brief, dataPath, ensure, findProject, findSpace, read, spaceOf } from '../lib/store.mjs'
+import { syncGitlab } from '../lib/gitlab.mjs'
 
 const HELP = `dash: read and update Dashboard OS
 
 Read
   dash brief [--space work|home|all] [--json]     Focus, outstanding, inbox, recent, projects
   dash list tasks|ideas|projects|log [--space s] [--project p] [--all] [--json]
+  dash sync-gitlab --project <name|id> [--json]   Pull issues from a linked GitLab project
 
 Capture
   dash idea "text" [--project p] [--space s]
@@ -22,8 +24,9 @@ Update
   dash update-task <taskId> [--title t] [--status s] [--priority p] [--assignee a] [--project p] [--notes n]
   dash promote <ideaId> [--project p]    Turn an idea into a task
   dash archive <ideaId>
-  dash project "name" [--space s] [--phase ph] [--goal g] [--next n]          Add a project
+  dash project "name" [--space s] [--phase ph] [--goal g] [--next n] [--gitlab <project-url>]
   dash update-project <name|id> [--phase ph] [--next n] [--status active|paused|done] [--space s] [--orca <orcaProjectId>]
+                                [--gitlab <project-url>]
 
 Identity
   --by <who>   Who is writing: "me" (default, or $DASH_BY), "bot:<Bot name>", "agent:claude"...
@@ -36,7 +39,7 @@ function parse(argv) {
   const pos = []
   const flags = {}
   const booleans = new Set(['json', 'all', 'focus', 'off', 'help'])
-  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'limit'])
+  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'limit'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { pos.push(...argv.slice(i + 1)); break }
@@ -91,7 +94,7 @@ function taskLine(data, t) {
   return bits.filter(Boolean).join(' ')
 }
 
-function main() {
+async function main() {
   if (flags.help) return console.log(`${HELP}\nData: ${dataPath()}`)
   switch (cmd) {
     case undefined:
@@ -196,15 +199,20 @@ function main() {
       return out(i, 'Archived.')
     }
     case 'project': {
-      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next })
+      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab })
       return out(p, `Project added {${short(p.id)}}`)
     }
     case 'update-project': {
       const patch = {}
       for (const k of ['name', 'phase', 'goal', 'next', 'status', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
       if (flags.orca !== undefined) patch.orcaProjectId = flags.orca === true ? null : flags.orca
+      if (flags.gitlab !== undefined) patch.gitlabUrl = flags.gitlab
       const p = op('updateProject', { id: rest[0], patch })
       return out(p, `Updated ${p.name}`)
+    }
+    case 'sync-gitlab': {
+      const r = await syncGitlab(undefined, flags.project)
+      return out(r, `GitLab issues synced · ${r.added} added · ${r.updated} updated`)
     }
     default:
       throw new Error(`Unknown command "${cmd}". Run: dash help`)
@@ -212,7 +220,7 @@ function main() {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(`dash: ${error.message}`)
   process.exit(1)
