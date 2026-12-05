@@ -216,7 +216,7 @@ async function main() {
         if (flags['add-repo'] !== undefined) {
           const repo = { orcaProjectId: null, gitlabUrl: null }
           for (const part of flags['add-repo'].split(',').map((x) => x.trim()).filter(Boolean)) {
-            if (part.startsWith('https://')) repo.gitlabUrl = part
+            if (part.includes('://')) repo.gitlabUrl = part // the store refuses one that is not HTTPS
             else repo.orcaProjectId = part
           }
           repos = [...repos, repo]

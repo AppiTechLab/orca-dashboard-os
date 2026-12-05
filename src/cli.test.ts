@@ -78,6 +78,11 @@ test('CLI links repositories and meeting notes', () => {
   assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'repo:2').repos, [])
   json(dir, 'update-project', 'Portal', '--add-repo', 'https://gitlab.com/example/web')
   assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'https://gitlab.com/example/web').repos, [])
+  // Any part with :// is the GitLab URL, so a plain-HTTP one is refused instead of stored as an Orca project id.
+  const insecure = run(dir, 'update-project', 'Portal', '--add-repo', 'repo:3,http://gitlab.com/example/api')
+  assert.equal(insecure.status, 1, insecure.stdout)
+  assert.match(insecure.stderr, /HTTPS GitLab project URL/)
+  assert.deepEqual(store.read(dir).projects[0].repos, [])
   const page = 'https://wiki.appitech.hevs.ch/doc/meetings-ER1YNUgpcm'
   assert.equal(json(dir, 'update-project', 'Portal', '--notes', page).meetingNotes, page)
   assert.equal(json(dir, 'update-project', 'Portal', '--notes', '').meetingNotes, null)
