@@ -292,6 +292,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     await call('editor.open', { workspaceId: home.workspace.id, path: path.relative(home.root, real) })
+    // editor.open only adds the tab; show its workspace too, or the page opens out of sight.
+    await call('workspace.open', { workspaceId: home.workspace.id })
     return { opened: true }
   }
 

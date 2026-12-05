@@ -278,13 +278,14 @@ test('concurrent handoff requests only launch one agent', async () => {
 test('openFull chooses the deepest local workspace and ignores identical remote paths', async () => {
   const dir = tempDir()
   const ws = (id: string, folder: string, hostId: string) => ({ ...orcaResults['workspace.list'].workspaces[0], id, path: folder, hostId })
-  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [ws('remote', dir, 'ssh:x'), ws('parent', path.dirname(dir), 'local'), ws('local', dir, 'local')], truncated: false }, 'editor.open': { opened: true } } })
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [ws('remote', dir, 'ssh:x'), ws('parent', path.dirname(dir), 'local'), ws('local', dir, 'local')], truncated: false }, 'editor.open': { opened: true }, 'workspace.open': { opened: true } } })
   const worker = await mountWorker(main, { host })
   const r: any = await worker.request('dash.openFull', {})
   assert.equal(r.opened, true)
   const open: any = host.calls.find((c) => c.method === 'editor.open')?.params
   assert.equal(open.workspaceId, 'local')
   assert.equal(open.path, store.LAUNCHER_NAME)
+  assert.equal((host.calls.filter((c) => c.method === 'workspace.open').at(-1)?.params as any)?.workspaceId, 'local')
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
 })
@@ -376,7 +377,7 @@ test('changing dataDir with equal revisions refreshes panels and redirects subse
 test('dash.openProject writes the launcher and opens it in the data folder workspace', async () => {
   const dir = tempDir()
   const local = { ...orcaResults['workspace.list'].workspaces[0], id: 'local', path: dir, hostId: 'local' }
-  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [local], truncated: false }, 'editor.open': { opened: true } } })
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [local], truncated: false }, 'editor.open': { opened: true }, 'workspace.open': { opened: true } } })
   const worker = await mountWorker(main, { host })
   const { result: p } = store.apply(dir, 'addProject', { name: 'Client Portal' })
   const r: any = await worker.request('dash.openProject', { projectId: p.id })
@@ -385,6 +386,10 @@ test('dash.openProject writes the launcher and opens it in the data folder works
   assert.equal(open.workspaceId, 'local')
   assert.match(open.path.split(path.sep).join('/'), /^projects\/client-portal-[a-z0-9]{6}\.orcadash$/)
   assert.equal(store.projectIdFromLauncher(fs.readFileSync(path.join(dir, open.path), 'utf8')), p.id)
+  // editor.open does not bring the workspace on screen; without this the page opens out of sight.
+  const methods = host.calls.map((c) => c.method)
+  assert.ok(methods.lastIndexOf('workspace.open') > methods.lastIndexOf('editor.open'), 'shows the workspace after opening the tab')
+  assert.equal((host.calls.filter((c) => c.method === 'workspace.open').at(-1)?.params as any).workspaceId, 'local')
   const gone: any = await worker.request('dash.openProject', { projectId: 'proj_missing' })
   assert.equal(gone.opened, false)
   assert.match(gone.message, /no longer exists/)
