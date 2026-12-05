@@ -504,10 +504,27 @@ test('Start agent is disabled while its start is pending', async () => {
   })
 })
 
+test('Resume asks first; declining sends nothing', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document, requests, confirms, answerConfirm }: any) => {
+    await tick()
+    answerConfirm(false)
+    document.querySelector('[data-act=agent-resume]').click()
+    await tick()
+    assert.deepEqual(confirms, ['Resume the last agent session in ws1?'])
+    assert.equal(requests.filter((r: any) => r.name === 'dash.resumeAgent').length, 0)
+    assert.equal(document.querySelector('[data-act=agent-resume]').disabled, false)
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([workspace('ws1', 'feat/room', 'done')], [session('ws1')])
+  })
+})
+
 test('Resume sends one request and is disabled while pending', async () => {
   const { d, p } = demoProject()
   const pending = deferred()
-  await withApp(d, async ({ document, requests }: any) => {
+  await withApp(d, async ({ document, requests, confirms }: any) => {
     await tick()
     const resume = () => document.querySelector('[data-act=agent-resume]')
     resume().click()
@@ -517,6 +534,7 @@ test('Resume sends one request and is disabled while pending', async () => {
     resume().click()
     await tick()
     assert.deepEqual(requests.filter((r: any) => r.name === 'dash.resumeAgent').map((r: any) => r.input), [{ workspaceId: 'ws1' }])
+    assert.equal(confirms.length, 1, 'asked once; the other clicks found it pending')
     pending.resolve({ started: true })
     await tick()
     await tick()
@@ -544,7 +562,7 @@ test('merged, released and done features offer no Start agent; unlisted workspac
     assert.deepEqual(acts(row), ['ws-open', 'agent-resume'])
     row.querySelector('[data-act=agent-resume]').click()
     await tick()
-    assert.equal(confirms.length, 0, 'resume reopens a session without asking')
+    assert.deepEqual(confirms, ['Resume the last agent session in ws-other?'])
     assert.deepEqual(requests.filter((r: any) => r.name === 'dash.resumeAgent').map((r: any) => r.input), [{ workspaceId: 'ws-other' }])
     assert.match(document.querySelector('#toast').textContent, /already running/)
   }, {

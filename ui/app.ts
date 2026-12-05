@@ -1032,8 +1032,9 @@ async function onAction(el: HTMLElement) {
       return startFeature(p.id, row, null)
     }
     case 'agent-resume': {
-      // No confirm: it reopens a session the user already ran.
       if (resumingWorkspaces.has(id)) return
+      const name = state.orca.workspaces.find((w) => w.id === id)?.name || id
+      if (!confirm(`Resume the last agent session in ${name}?`)) return
       resumingWorkspaces.add(id)
       render()
       try {
