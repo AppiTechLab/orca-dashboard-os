@@ -1,6 +1,13 @@
 import fs from 'node:fs'
-import { assert, test } from 'orca/testing'
-import { parseFeatures } from '../lib/outline.mjs'
+import os from 'node:os'
+import path from 'node:path'
+import { assert, test, afterEach } from 'orca/testing'
+import { loadFeatures, parseFeatures } from '../lib/outline.mjs'
+import { featuresPageFor } from '../lib/wiki.mjs'
+
+const dirs: string[] = []
+const temp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-outline-')); dirs.push(dir); return dir }
+afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
 
 const fixture = fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8')
 
@@ -31,4 +38,66 @@ test('parses groups, rows, links and descriptions from a Features page', () => {
 test('a page without feature lines parses to no groups', () => {
   assert.deepEqual(parseFeatures('## Notes\n\n- [ ] just a todo\n'), [])
   assert.deepEqual(parseFeatures(''), [])
+})
+
+const page = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+const project = { id: 'proj_demo', name: 'Demo', featuresPage: page }
+const env = { DASH_OUTLINE_TOKEN: 'secret-test-token' }
+function fakeWiki(status = 200) {
+  const calls: { url: string; init: any }[] = []
+  const fetcher = (async (url: string, init: any) => {
+    calls.push({ url: String(url), init })
+    return status === 200
+      ? Response.json({ data: { title: 'Features', text: fixture, updatedAt: '2026-12-01T10:00:00Z' } })
+      : new Response('{}', { status })
+  }) as unknown as typeof fetch
+  return { calls, fetcher }
+}
+
+test('featuresPageFor prefers the explicit link, then a pinned features- page', () => {
+  const pinned = 'https://wiki.appitech.hevs.ch/doc/features-ZZZZZZZZZZ'
+  assert.equal(featuresPageFor({ featuresPage: page, wikiPages: [pinned] }), page)
+  assert.equal(featuresPageFor({ wikiPages: ['https://wiki.appitech.hevs.ch/doc/other-1234567890', pinned] }), pinned)
+  assert.equal(featuresPageFor({ wikiPages: ['https://wiki.appitech.hevs.ch/doc/other-1234567890'] }), null)
+  assert.equal(featuresPageFor({}), null)
+})
+
+test('loadFeatures fetches with the token, caches, and never sends the token elsewhere', async () => {
+  const dir = temp()
+  const { calls, fetcher } = fakeWiki()
+  const result = await loadFeatures(dir, project, { fetcher, env, now: () => 1000 })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, 'https://wiki.appitech.hevs.ch/api/documents.info')
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer secret-test-token')
+  assert.deepEqual(JSON.parse(calls[0].init.body), { id: 'ER1YNUgpcm' })
+  assert.deepEqual(result, { page, title: 'Features', groups: parseFeatures(fixture), fetchedAt: 1000, stale: false, error: null, needsToken: false })
+  const cache = fs.readFileSync(path.join(dir, 'wiki-cache.json'), 'utf8')
+  assert.ok(!cache.includes('secret-test-token'))
+  assert.ok(!JSON.stringify(result).includes('secret-test-token'))
+})
+
+test('loadFeatures serves the stale copy with a token message on 401', async () => {
+  const dir = temp()
+  await loadFeatures(dir, project, { fetcher: fakeWiki().fetcher, env, now: () => 1000 })
+  const result = await loadFeatures(dir, project, { fetcher: fakeWiki(401).fetcher, env, now: () => 2000 })
+  assert.equal(result.stale, true)
+  assert.equal(result.fetchedAt, 1000)
+  assert.deepEqual(result.groups, parseFeatures(fixture))
+  assert.match(result.error!, /refused the token: check DASH_OUTLINE_TOKEN/)
+  const missing = await loadFeatures(temp(), project, { fetcher: fakeWiki(404).fetcher, env })
+  assert.deepEqual([missing.stale, missing.groups], [false, []])
+  assert.match(missing.error!, /not found/)
+  const relinked = await loadFeatures(dir, { ...project, featuresPage: 'https://wiki.appitech.hevs.ch/doc/features-OTHER12345' }, { fetcher: fakeWiki(500).fetcher, env })
+  assert.deepEqual([relinked.stale, relinked.groups], [false, []], 'a cached copy of a different page is never shown')
+})
+
+test('loadFeatures without a token or page does not fetch', async () => {
+  const { calls, fetcher } = fakeWiki()
+  const noToken = await loadFeatures(temp(), project, { fetcher, env: {} })
+  assert.equal(noToken.needsToken, true)
+  assert.match(noToken.error!, /DASH_OUTLINE_TOKEN/)
+  const noPage = await loadFeatures(temp(), { id: 'p', name: 'P' }, { fetcher, env })
+  assert.deepEqual(noPage, { page: null, title: null, groups: [], fetchedAt: null, stale: false, error: null, needsToken: false })
+  assert.equal(calls.length, 0)
 })
