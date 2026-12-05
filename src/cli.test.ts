@@ -69,3 +69,16 @@ test('CLI links and clears a project Features page', () => {
   assert.equal(json(dir, 'update-project', 'Portal', '--features', '').featuresPage, null)
   assert.match(run(dir, 'update-project', 'Portal', '--features', 'https://example.org/doc/x').stderr, /document/)
 })
+
+test('CLI links repositories and meeting notes', () => {
+  const dir = temp()
+  json(dir, 'project', 'Portal')
+  const added = json(dir, 'update-project', 'Portal', '--add-repo', 'repo:2,https://gitlab.com/example/api')
+  assert.deepEqual(added.repos, [{ orcaProjectId: 'repo:2', gitlabUrl: 'https://gitlab.com/example/api' }])
+  assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'repo:2').repos, [])
+  json(dir, 'update-project', 'Portal', '--add-repo', 'https://gitlab.com/example/web')
+  assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'https://gitlab.com/example/web').repos, [])
+  const page = 'https://wiki.appitech.hevs.ch/doc/meetings-ER1YNUgpcm'
+  assert.equal(json(dir, 'update-project', 'Portal', '--notes', page).meetingNotes, page)
+  assert.equal(json(dir, 'update-project', 'Portal', '--notes', '').meetingNotes, null)
+})

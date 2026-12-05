@@ -27,6 +27,7 @@ Update
   dash project "name" [--space s] [--phase ph] [--goal g] [--next n] [--gitlab <project-url>]
   dash update-project <name|id> [--phase ph] [--next n] [--status active|paused|done] [--space s] [--orca <orcaProjectId>]
                                 [--gitlab <project-url>] [--features <wiki-doc-url>]
+                                [--notes <wiki-doc-url>] [--add-repo <orcaProjectId>[,<project-url>]] [--remove-repo <orcaProjectId|project-url>]
 
 Identity
   --by <who>   Who is writing: "me" (default, or $DASH_BY), "bot:<Bot name>", "agent:claude"...
@@ -39,7 +40,7 @@ function parse(argv) {
   const pos = []
   const flags = {}
   const booleans = new Set(['json', 'all', 'focus', 'off', 'help'])
-  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'features', 'limit'])
+  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'features', 'add-repo', 'remove-repo', 'limit'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { pos.push(...argv.slice(i + 1)); break }
@@ -208,6 +209,20 @@ async function main() {
       if (flags.orca !== undefined) patch.orcaProjectId = flags.orca === true ? null : flags.orca
       if (flags.gitlab !== undefined) patch.gitlabUrl = flags.gitlab
       if (flags.features !== undefined) patch.featuresPage = flags.features
+      if (flags.notes !== undefined) patch.meetingNotes = flags.notes
+      if (flags['add-repo'] !== undefined || flags['remove-repo'] !== undefined) {
+        let repos = findProject(read(), rest[0])?.repos || []
+        if (flags['remove-repo'] !== undefined) repos = repos.filter((r) => r.orcaProjectId !== flags['remove-repo'] && r.gitlabUrl !== flags['remove-repo'])
+        if (flags['add-repo'] !== undefined) {
+          const repo = { orcaProjectId: null, gitlabUrl: null }
+          for (const part of flags['add-repo'].split(',').map((x) => x.trim()).filter(Boolean)) {
+            if (part.startsWith('https://')) repo.gitlabUrl = part
+            else repo.orcaProjectId = part
+          }
+          repos = [...repos, repo]
+        }
+        patch.repos = repos
+      }
       const p = op('updateProject', { id: rest[0], patch })
       return out(p, `Updated ${p.name}`)
     }

@@ -5,6 +5,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { assert, test, afterEach } from 'orca/testing'
 import * as store from '../lib/store.mjs'
+import { projectRepos } from '../lib/repos.mjs'
 
 const dirs: string[] = []
 const temp = () => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-store-')); dirs.push(dir); return dir }
@@ -169,6 +170,85 @@ test('featuresPage accepts only wiki document URLs and clears with empty', () =>
   assert.equal(store.ops.addProject(d, { name: 'B' }).featuresPage, null)
   const legacy = store.normalize({ ...store.emptyData(), projects: [{ id: 'proj_legacy', name: 'Old' }] })
   assert.equal(legacy.projects[0].featuresPage, null)
+})
+
+const WIKI_DOC = 'https://wiki.appitech.hevs.ch/doc/a-aaaaaaaaaa'
+
+test('projectRepos lists the primary repository first and skips empty entries', () => {
+  assert.deepEqual(projectRepos({ orcaProjectId: 'repo:1', gitlabUrl: null, repos: [{ orcaProjectId: null, gitlabUrl: 'https://gitlab.com/example/api' }, { orcaProjectId: null, gitlabUrl: null }] }), [
+    { orcaProjectId: 'repo:1', gitlabUrl: null },
+    { orcaProjectId: null, gitlabUrl: 'https://gitlab.com/example/api' }
+  ])
+  assert.deepEqual(projectRepos({ orcaProjectId: null, gitlabUrl: null, repos: [] }), [])
+  assert.deepEqual(projectRepos({ orcaProjectId: 'repo:1' }), [{ orcaProjectId: 'repo:1', gitlabUrl: null }])
+})
+
+test('repos are validated', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A', orcaProjectId: 'repo:1' })
+  const upd = (id: string, repos: unknown[]) => store.ops.updateProject(d, { id, patch: { repos } })
+  assert.throws(() => upd(p.id, [{ gitlabUrl: 'http://gitlab.com/x/y' }]), /GitLab project URL/)
+  assert.deepEqual(upd(p.id, [{ orcaProjectId: null, gitlabUrl: null }]).repos, [])
+  assert.throws(() => upd(p.id, [{ orcaProjectId: 'repo:1' }]), /already linked/)
+  assert.throws(() => upd(p.id, [{ orcaProjectId: 'repo:2' }, { orcaProjectId: 'repo:2' }]), /already linked/)
+  const q = store.ops.addProject(d, { name: 'B', orcaProjectId: 'repo:3' })
+  assert.throws(() => upd(p.id, [{ orcaProjectId: 'repo:3' }]), /already linked/)
+  upd(q.id, [{ orcaProjectId: 'repo:4' }])
+  assert.throws(() => upd(p.id, [{ orcaProjectId: 'repo:4' }]), /already linked/)
+  assert.throws(() => upd(p.id, Array.from({ length: 21 }, (_, i) => ({ gitlabUrl: `https://gitlab.com/example/r${i}` }))), /20/)
+  assert.deepEqual(upd(p.id, [{ orcaProjectId: 'repo:2', gitlabUrl: 'https://gitlab.com/example/api/' }]).repos, [{ orcaProjectId: 'repo:2', gitlabUrl: 'https://gitlab.com/example/api' }])
+  const legacy = store.normalize({ ...store.emptyData(), projects: [{ id: 'proj_legacy', name: 'Old' }] })
+  assert.deepEqual(legacy.projects[0].repos, [])
+  assert.equal(legacy.projects[0].meetingNotes, null)
+  assert.deepEqual(legacy.projects[0].featureWorkspaces, {})
+  assert.deepEqual(store.ops.addProject(d, { name: 'C' }).repos, [])
+})
+
+test("findProject finds a project by an additional repository's Orca id", () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A' })
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:7' }] } })
+  assert.equal(store.findProject(d, 'repo:7').id, p.id)
+})
+
+test('linking an Orca project as an additional repository stops ignoring it', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A' })
+  store.ops.ignoreOrcaProject(d, { orcaProjectId: 'repo:8' })
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:8' }] } })
+  assert.deepEqual(d.ignoredOrcaProjects, [])
+})
+
+test('meetingNotes accepts only wiki document URLs', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A', meetingNotes: WIKI_DOC })
+  assert.equal(p.meetingNotes, WIKI_DOC)
+  assert.throws(() => store.ops.updateProject(d, { id: p.id, patch: { meetingNotes: 'https://wiki.appitech.hevs.ch/collection/x-1234567890' } }), /meeting notes/)
+  assert.equal(store.ops.updateProject(d, { id: p.id, patch: { meetingNotes: '' } }).meetingNotes, null)
+  assert.equal(store.ops.addProject(d, { name: 'B' }).meetingNotes, null)
+})
+
+test('setFeatureWorkspace sets and clears one entry', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A' })
+  const touched = p.touchedAt = 5
+  store.ops.setFeatureWorkspace(d, { project: p.id, feature: WIKI_DOC, workspaceId: 'ws9' })
+  assert.deepEqual(p.featureWorkspaces, { [WIKI_DOC]: 'ws9' })
+  store.ops.setFeatureWorkspace(d, { project: p.id, feature: WIKI_DOC, workspaceId: null })
+  assert.deepEqual(p.featureWorkspaces, {})
+  assert.equal(p.touchedAt, touched)
+  assert.throws(() => store.ops.setFeatureWorkspace(d, { project: 'nope', feature: WIKI_DOC, workspaceId: 'ws9' }), /No project/)
+})
+
+test('gitlabAutoSync stays on while any linked repository has a GitLab URL', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A' })
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ gitlabUrl: 'https://gitlab.com/example/api' }], gitlabAutoSync: true } })
+  assert.equal(p.gitlabAutoSync, true)
+  store.ops.updateProject(d, { id: p.id, patch: { phase: 'x' } })
+  assert.equal(p.gitlabAutoSync, true)
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [] } })
+  assert.equal(p.gitlabAutoSync, false)
 })
 
 test('project launchers are per project, safe and stable', () => {
