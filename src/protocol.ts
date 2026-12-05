@@ -36,7 +36,7 @@ declare module 'orca' {
     'dash.get': { input: { view: View }; output: { data: any; orca: OrcaSnapshot; file: string } }
     /** Runs one store operation (addTask, updateIdea, ...) and answers the new data. */
     'dash.op': { input: { op: string; args: Record<string, unknown> }; output: { result: any; data: any; file: string } }
-    'dash.syncGitlab': { input: { projectId: string }; output: { added: number; updated: number } }
+    'dash.syncGitlab': { input: { projectId: string }; output: { added: number; updated: number; failed: { url: string; message: string }[] } }
     /** Opens the full dashboard in Orca's main area. */
     'dash.openFull': { input: {}; output: { opened: boolean; message?: string } }
     /** Opens a project's page (its launcher file) in Orca's main area. */

@@ -39,7 +39,7 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: { view
           data.rev += 1
           return { result, data: structuredClone(data) }
         }
-        if (name === 'dash.syncGitlab') return { added: 0, updated: 0 }
+        if (name === 'dash.syncGitlab') return { added: 0, updated: 0, failed: [] }
         if (name === 'dash.projectFeatures') return structuredClone(opts.features)
         return { opened: true }
       }

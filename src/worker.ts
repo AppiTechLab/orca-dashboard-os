@@ -7,6 +7,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
+import { projectRepos } from '../lib/repos.mjs'
 import { syncGitlab } from '../lib/gitlab.mjs'
 import { openWikiInOrca } from '../lib/orca-browser.mjs'
 import { loadFeatures } from '../lib/outline.mjs'
@@ -138,7 +139,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     // The file watcher and fallback poll both come here, including after waking from sleep.
     const now = Date.now()
     for (const p of data.projects) {
-      if (!p.gitlabUrl || p.gitlabAutoSync !== true) continue
+      if (p.gitlabAutoSync !== true || !projectRepos(p).some((r) => r.gitlabUrl)) continue
       const key = dir! + '\0' + p.id
       if (pulls.has(key) || now < (retryAfter.get(key) || 0)) continue
       if (p.gitlabLastSyncedAt && now - p.gitlabLastSyncedAt < GITLAB_SYNC_INTERVAL) continue

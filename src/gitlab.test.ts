@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { test, assert, afterEach } from 'orca/testing'
-import { syncGitlab } from '../lib/gitlab.mjs'
+import { syncGitlab, fetchMergeRequests } from '../lib/gitlab.mjs'
 import * as store from '../lib/store.mjs'
 
 const source = 'https://gitlab.example/team/subgroup/portal'
@@ -30,23 +30,23 @@ test('GitLab pulls all pages, matches stable IDs and preserves local workflow ac
     assert.equal(url.pathname, '/api/v4/projects/team%2Fsubgroup%2Fportal/issues')
     return url.searchParams.get('page') === '1' ? page([issue], '2') : page([closed])
   }
-  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 2, updated: 0 })
+  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 2, updated: 0, failed: [] })
   const tasks = store.read(dir).tasks
   const open = tasks.find((t: any) => t.gitlab.iid === 7)
   assert.equal(open.gitlab.url, source + '/-/issues/7')
   assert.equal(open.assignee, '@alice')
   assert.equal(tasks.find((t: any) => t.gitlab.iid === 8).doneAt, Date.parse(closed.closed_at))
   store.apply(dir, 'updateTask', { id: open.id, patch: { status: 'doing', priority: 'high', notes: 'Reproduce locally', focus: true } })
-  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 0, updated: 0 })
+  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 0, updated: 0, failed: [] })
   const changed = { ...issue, title: 'Fix empty search', state: 'closed', updated_at: '2026-01-02T12:00:00Z' }
-  assert.deepEqual(await syncGitlab(dir, projectId, async () => page([changed])), { added: 0, updated: 1 })
+  assert.deepEqual(await syncGitlab(dir, projectId, async () => page([changed])), { added: 0, updated: 1, failed: [] })
   const done = store.read(dir).tasks.find((t: any) => t.id === open.id)
   assert.equal(done.status, 'done')
   assert.equal(done.title, changed.title)
   assert.equal(done.priority, 'high')
   assert.equal(done.notes, 'Reproduce locally')
   assert.equal(done.focus, false)
-  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 0, updated: 0 })
+  assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 0, updated: 0, failed: [] })
   await syncGitlab(dir, projectId, async () => page([{ ...issue, updated_at: '2026-01-03T12:00:00Z' }]))
   assert.equal(store.read(dir).tasks.find((t: any) => t.id === open.id).status, 'todo')
 })
@@ -90,4 +90,87 @@ test('GitLab credentials are host-scoped and personal assignments map to Mine', 
     if (host === undefined) delete process.env.DASH_GITLAB_HOST
     else process.env.DASH_GITLAB_HOST = host
   }
+})
+
+function twoRepos() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-gitlab-test-'))
+  dirs.push(dir)
+  const { result } = store.apply(dir, 'addProject', { name: 'Shop', gitlabUrl: 'https://gitlab.com/example/app' })
+  store.apply(dir, 'updateProject', { id: result.id, patch: { repos: [{ gitlabUrl: 'https://gitlab.com/example/api' }] } })
+  return { dir, projectId: result.id }
+}
+
+test('syncs issues from every linked GitLab project', async () => {
+  const { dir, projectId } = twoRepos()
+  const byRepo: typeof fetch = async (input) => {
+    const url = new URL(String(input))
+    return page([{ ...issue, id: url.pathname.includes('example%2Fapi') ? 2 : 1, iid: 1 }])
+  }
+  const summary = await syncGitlab(dir, projectId, byRepo)
+  assert.deepEqual(summary, { added: 2, updated: 0, failed: [] })
+  const urls = store.read(dir).tasks.map((t: any) => t.gitlab.url).sort()
+  assert.deepEqual(urls, ['https://gitlab.com/example/api/-/issues/1', 'https://gitlab.com/example/app/-/issues/1'])
+})
+
+test('one failing repository does not stop the others', async () => {
+  const { dir, projectId } = twoRepos()
+  const summary = await syncGitlab(dir, projectId, async (input) =>
+    String(input).includes('example%2Fapi') ? new Response(null, { status: 404 }) : page([issue]))
+  assert.equal(summary.added, 1)
+  assert.equal(summary.failed.length, 1)
+  assert.equal(summary.failed[0].url, 'https://gitlab.com/example/api')
+  assert.ok(store.read(dir).projects[0].gitlabLastSyncedAt)
+})
+
+test('syncing throws when every repository fails', async () => {
+  const { dir, projectId } = twoRepos()
+  await assert.rejects(syncGitlab(dir, projectId, async () => new Response(null, { status: 503 })), /HTTP 503/)
+  assert.equal(store.read(dir).projects[0].gitlabLastSyncedAt ?? null, null)
+})
+
+const mr = (iid: number, extra: Record<string, unknown> = {}) => ({
+  iid, title: 'Change ' + iid, state: 'opened', draft: false, web_url: `https://gitlab.com/example/app/-/merge_requests/${iid}`,
+  source_branch: 'feature/thing', updated_at: '2026-02-01T10:00:00Z', ...extra
+})
+
+test('reads merge requests newest first with their source branch', async () => {
+  const token = process.env.DASH_GITLAB_TOKEN
+  const host = process.env.DASH_GITLAB_HOST
+  const seen: { url: string; token: string | null }[] = []
+  const fetcher: typeof fetch = async (input, options) => {
+    seen.push({ url: String(input), token: new Headers(options?.headers).get('PRIVATE-TOKEN') })
+    return Response.json([
+      mr(9, { state: 'merged', source_branch: 'feature/a', updated_at: '2026-02-02T10:00:00Z' }),
+      mr(8, { draft: true, source_branch: 'feature/b' }),
+      mr(7, { source_branch: '' })
+    ])
+  }
+  try {
+    process.env.DASH_GITLAB_TOKEN = 'test-only'
+    process.env.DASH_GITLAB_HOST = 'another.example'
+    const rows = await fetchMergeRequests('https://gitlab.com/example/app', fetcher)
+    assert.deepEqual(rows, [
+      { iid: 9, title: 'Change 9', state: 'merged', draft: false, url: 'https://gitlab.com/example/app/-/merge_requests/9',
+        sourceBranch: 'feature/a', updatedAt: Date.parse('2026-02-02T10:00:00Z'), repoUrl: 'https://gitlab.com/example/app' },
+      { iid: 8, title: 'Change 8', state: 'opened', draft: true, url: 'https://gitlab.com/example/app/-/merge_requests/8',
+        sourceBranch: 'feature/b', updatedAt: Date.parse('2026-02-01T10:00:00Z'), repoUrl: 'https://gitlab.com/example/app' }
+    ])
+    assert.equal(seen.length, 1)
+    assert.ok(seen[0].url.includes('merge_requests?state=all') && seen[0].url.includes('per_page=100'), seen[0].url)
+    assert.equal(seen[0].token, null)
+    process.env.DASH_GITLAB_HOST = 'gitlab.com'
+    await fetchMergeRequests('https://gitlab.com/example/app', fetcher)
+    assert.equal(seen[1].token, 'test-only')
+  } finally {
+    if (token === undefined) delete process.env.DASH_GITLAB_TOKEN
+    else process.env.DASH_GITLAB_TOKEN = token
+    if (host === undefined) delete process.env.DASH_GITLAB_HOST
+    else process.env.DASH_GITLAB_HOST = host
+  }
+})
+
+test('a merge request web_url on another host is replaced', async () => {
+  const rows = await fetchMergeRequests('https://gitlab.com/example/app',
+    async () => Response.json([mr(7, { web_url: 'https://evil.example/x' })]))
+  assert.equal(rows[0].url, 'https://gitlab.com/example/app/-/merge_requests/7')
 })

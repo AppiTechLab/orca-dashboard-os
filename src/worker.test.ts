@@ -82,7 +82,7 @@ test('syncing a linked GitLab project updates the dashboard and notifies open pa
     Response.json([{ id: 101, iid: 1, title: 'Fix imports', state: 'opened', updated_at: '2026-01-01T12:00:00Z' }])
   try {
     const summary = await worker.request('dash.syncGitlab', { projectId: result.id })
-    assert.deepEqual(summary, { added: 1, updated: 0 })
+    assert.deepEqual(summary, { added: 1, updated: 0, failed: [] })
     const got: any = await worker.request('dash.get', { view: 'panel' })
     assert.equal(got.data.tasks[0].projectId, result.id)
     assert.ok(worker.posts.some((p: any) => p.event === 'dash.changed' && p.payload.rev === got.data.rev))
@@ -119,6 +119,38 @@ test('automatic GitLab sync polls only opted-in, overdue projects and retries a 
     store.mutate(dir, (data: any) => { data.projects[0].gitlabLastSyncedAt = Date.now() - 16 * 60_000 })
     await waitFor(() => Date.now() - lastSync() < 60_000)
     assert.deepEqual(visits.sort(), ['failing', 'scheduled', 'scheduled'])
+    await worker.deactivate()
+  } finally {
+    main.deactivate()
+    globalThis.fetch = originalFetch
+  }
+})
+
+test('auto-sync runs for a project whose only GitLab URL is an additional repository', async () => {
+  const dir = tempDir()
+  const { result } = store.apply(dir, 'addProject', { name: 'Extra only', gitlabUrl: 'https://gitlab.example/org/first' })
+  store.apply(dir, 'updateProject', { id: result.id, patch: { repos: [{ gitlabUrl: 'https://gitlab.example/org/second' }] } })
+  store.mutate(dir, (data: any) => {
+    const p = data.projects[0]
+    p.gitlabUrl = null
+    p.gitlabAutoSync = true
+  })
+  const originalFetch = globalThis.fetch
+  const visits: string[] = []
+  globalThis.fetch = async (url) => {
+    const endpoint = new URL(String(url))
+    if (endpoint.pathname.endsWith('/user')) return Response.json({ username: 'test' })
+    visits.push(decodeURIComponent(endpoint.pathname).split('/').at(-2)!)
+    return Response.json([])
+  }
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  try {
+    const worker = await mountWorker(main, { host, events: ['workspace.created', 'workspace.removed', 'agent.status.changed'] })
+    await worker.request('dash.get', { view: 'panel' })
+    const deadline = Date.now() + 5000
+    while (!store.read(dir).projects[0].gitlabLastSyncedAt && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 30))
+    assert.ok(store.read(dir).projects[0].gitlabLastSyncedAt)
+    assert.deepEqual(visits, ['second'])
     await worker.deactivate()
   } finally {
     main.deactivate()
