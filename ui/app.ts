@@ -46,6 +46,8 @@ const state = {
 }
 /** Project page rows (feature keys) whose agent is being started. */
 const startingFeatures = new Set<string>()
+/** Project page workspaces whose agent is being resumed. */
+const resumingWorkspaces = new Set<string>()
 
 // ---------------------------------------------------------------------------------------------
 // helpers
@@ -318,7 +320,8 @@ function renderProjectPage(): void {
     `<section class="project-features" aria-label="Features">${renderWork(projectRows(p), state.features, state.work, state.featuresLoading, helpers, {
       gitlab: repos.some((r) => r.gitlabUrl),
       orca: linkedIds.size > 0,
-      starting: startingFeatures
+      starting: startingFeatures,
+      resuming: resumingWorkspaces
     })}</section>`
   if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true })
 }
@@ -359,7 +362,14 @@ async function loadFeatures(): Promise<void> {
   }
 }
 
-/** Asks which linked repository a new workspace goes in, the suggested one checked. */
+function findRow(p: any, key: string): Row | undefined {
+  return projectRows(p).flatMap((g) => g.rows).find((r) => r.key === key)
+}
+
+/**
+ * Asks which linked repository a new workspace goes in, the suggested one checked. `then` runs
+ * after the dialog has closed, outside it, so its failures reach the toast.
+ */
 function chooseRepository(row: Row, then: (orcaProjectId: string) => Promise<void>) {
   const checked = row.suggested ?? row.startIn[0]?.orcaProjectId
   openDialog(
@@ -372,9 +382,21 @@ function chooseRepository(row: Row, then: (orcaProjectId: string) => Promise<voi
       const choice = String(f.get('repo') || '')
       if (!row.startIn.some((c) => c.orcaProjectId === choice)) return true
       $<HTMLDialogElement>('#dlg').close()
-      await then(choice)
+      void then(choice).catch((error) => toast((error as Error).message))
     }
   )
+}
+
+/** After the repository dialog: the rows may have changed while it was open, so look again. */
+async function startChosen(projectId: string, key: string, choice: string) {
+  const p = project(projectId)
+  const row = p ? findRow(p, key) : undefined
+  if (!row?.canStart || startingFeatures.has(key) || (!row.workspace && !row.startIn.some((c) => c.orcaProjectId === choice))) {
+    toast('This feature can no longer be started here. Check its row.')
+    return
+  }
+  // A workspace that appeared meanwhile wins: the agent starts there, not in a new one.
+  return startFeature(projectId, row, row.workspace ? null : choice)
 }
 
 /** Confirms, then asks the worker to start an agent on a feature; `choice` is the repository picked for a new workspace. */
@@ -962,15 +984,23 @@ async function onAction(el: HTMLElement) {
     case 'feature-start': {
       const p = project(state.projectId)
       if (!p || startingFeatures.has(id)) return
-      const row = projectRows(p).flatMap((g) => g.rows).find((r) => r.key === id)
+      const row = findRow(p, id)
       if (!row?.canStart) return
-      if (!row.workspace && row.startIn.length > 1) return chooseRepository(row, (choice) => startFeature(p.id, row, choice))
+      if (!row.workspace && row.startIn.length > 1) return chooseRepository(row, (choice) => startChosen(p.id, row.key, choice))
       return startFeature(p.id, row, null)
     }
     case 'agent-resume': {
       // No confirm: it reopens a session the user already ran.
-      const r = await request('dash.resumeAgent', { workspaceId: id })
-      toast(r.message || (r.started ? 'Agent resumed.' : 'Could not resume the agent'))
+      if (resumingWorkspaces.has(id)) return
+      resumingWorkspaces.add(id)
+      render()
+      try {
+        const r = await request('dash.resumeAgent', { workspaceId: id })
+        toast(r.message || (r.started ? 'Agent resumed.' : 'Could not resume the agent'))
+      } finally {
+        resumingWorkspaces.delete(id)
+        render()
+      }
       return
     }
     case 'features-plan': {
@@ -1076,6 +1106,7 @@ export function start(view: View, opts: { projectId?: string } = {}): () => void
   state.work = null
   state.featuresLoading = false
   startingFeatures.clear()
+  resumingWorkspaces.clear()
   document.body.classList.add(view)
   const style = document.createElement('style')
   style.textContent = css

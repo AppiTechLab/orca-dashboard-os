@@ -32,8 +32,8 @@ export type ProjectHeader = {
   planAgent: AgentState
 }
 
-/** What the project links, and which rows have an agent starting. */
-export type WorkContext = { gitlab: boolean; orca: boolean; starting: ReadonlySet<string> }
+/** What the project links, which rows (keys) have an agent starting and which workspaces one resuming. */
+export type WorkContext = { gitlab: boolean; orca: boolean; starting: ReadonlySet<string>; resuming: ReadonlySet<string> }
 
 const AGENT_LABEL: Record<string, string> = { working: 'Working', 'needs-you': 'Needs you', done: 'Done' }
 
@@ -91,7 +91,7 @@ function workRow(r: Row, ctx: WorkContext, h: PageHelpers): string {
   const who = r.kind === 'workspace' ? r.workspace?.name ?? '' : r.name
   const actions = [
     r.workspace ? `<button class="btn sm" data-act="ws-open" data-id="${h.esc(r.workspace.id)}" data-key="wo-${h.esc(r.key)}" aria-label="Open the workspace of ${h.esc(who)}">Open</button>` : '',
-    r.canResume && r.workspace ? `<button class="btn sm" data-act="agent-resume" data-id="${h.esc(r.workspace.id)}" data-key="ar-${h.esc(r.key)}" aria-label="Resume the agent on ${h.esc(who)}">Resume</button>` : '',
+    r.canResume && r.workspace ? `<button class="btn sm" data-act="agent-resume" data-id="${h.esc(r.workspace.id)}" data-key="ar-${h.esc(r.key)}" aria-label="Resume the agent on ${h.esc(who)}" ${ctx.resuming.has(r.workspace.id) ? 'disabled' : ''}>Resume</button>` : '',
     r.canStart ? `<button class="btn sm" data-act="feature-start" data-id="${h.esc(r.key)}" data-key="fs-${h.esc(r.key)}" aria-label="Start an agent on ${h.esc(who)}" ${ctx.starting.has(r.key) ? 'disabled' : ''}>Start agent</button>` : ''
   ].filter(Boolean)
   const classes = [r.done ? 'done' : '', r.agent === 'needs-you' ? 'needs-you' : ''].filter(Boolean).join(' ')
@@ -121,7 +121,7 @@ export function renderWork(
   work: { errors: string[] } | null,
   loading: boolean,
   h: PageHelpers,
-  ctx: WorkContext = { gitlab: true, orca: true, starting: new Set() }
+  ctx: WorkContext = { gitlab: true, orca: true, starting: new Set(), resuming: new Set() }
 ): string {
   if (!result && loading) return '<div class="skeleton"></div>'
   const notices: string[] = []

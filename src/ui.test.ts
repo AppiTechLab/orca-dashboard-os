@@ -280,7 +280,24 @@ const snapshot = (workspaces: any[], sessions: any[] = [], projects = [orcaProje
 const session = (workspaceId: string) => ({ sessionId: 's-' + workspaceId, agent: 'claude', title: 'Work', workspaceId, branch: null, updatedAt: 1, messageCount: 3, running: false })
 const mergeRequest = (over: any = {}) => ({ iid: 12, title: 'Room', state: 'opened', draft: false, url: GL + '/-/merge_requests/12', sourceBranch: 'feat/room', updatedAt: 1, repoUrl: GL, ...over })
 const rowNamed = (document: any, name: string) => [...document.querySelectorAll('table.features tbody tr')].find((tr: any) => tr.querySelector('td.name')?.textContent.trim() === name) as any
-const waitForReload = () => new Promise<void>((resolve) => setTimeout(resolve, 250))
+/** Polls until `check` holds (the app reloads 150ms after an Orca event), failing after two seconds. */
+async function waitFor(check: () => boolean, what: string) {
+  const end = Date.now() + 2000
+  while (!check()) {
+    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+/** A request answer the test releases when it wants. */
+function deferred() {
+  let resolve!: (value: any) => void
+  const promise = new Promise<any>((r) => { resolve = r })
+  return { promise, resolve }
+}
+const submitDialog = (document: any, win: any) => {
+  const form = document.querySelector('#dlg form')
+  form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+}
 
 function demoProject(extra: any = {}) {
   const d = store.emptyData()
@@ -334,9 +351,8 @@ test('agent state follows Orca without refetching the wiki', async () => {
     assert.ok(document.querySelector('table.features tbody tr').textContent.includes('Needs you'))
     opts.orca = snapshot([workspace('ws1', 'feat/room', 'working')])
     emit('orca.changed', { at: Date.now() })
-    await waitForReload()
+    await waitFor(() => document.querySelector('table.features tbody tr').textContent.includes('Working'), 'the row to say Working')
     const row = document.querySelector('table.features tbody tr')
-    assert.ok(row.textContent.includes('Working'))
     assert.ok(!row.classList.contains('needs-you'))
     assert.equal(requests.filter((r: any) => r.name === 'dash.projectFeatures').length, 1)
   }, opts)
@@ -398,6 +414,118 @@ test('start asks which repository when the feature has no workspace and two are 
     features: featuresResult({ groups: parseFeatures(roomPage()) }),
     orca: snapshot([], [], [orcaProject('repo:1', 'demo-app'), orcaProject('repo:2', 'demo-api')]),
     respond: (name) => (name === 'dash.startFeatureAgent' ? { started: true } : undefined)
+  })
+})
+
+const twoRepos = () => {
+  const { d, p } = demoProject()
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:2', gitlabUrl: GL_API }] } })
+  return { d, p }
+}
+const twoOrcaProjects = [orcaProject('repo:1', 'demo-app'), orcaProject('repo:2', 'demo-api')]
+
+test('a start that fails after the repository dialog shows the error', async () => {
+  const { d, p } = twoRepos()
+  await withApp(d, async ({ document, win }: any) => {
+    await tick()
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    submitDialog(document, win)
+    await waitFor(() => document.querySelector('#toast').textContent.includes('Orca refused the workspace'), 'the error toast')
+    assert.equal(document.querySelector('#dlg').open, false)
+    assert.equal(document.querySelector('[data-act=feature-start]').disabled, false)
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([], [], twoOrcaProjects),
+    respond: (name) => { if (name === 'dash.startFeatureAgent') throw new Error('Orca refused the workspace') }
+  })
+})
+
+test('the repository dialog looks at the row again: a new workspace wins, a row that cannot start stops', async () => {
+  const { d, p } = twoRepos()
+  const opts: AppOpts = {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([], [], twoOrcaProjects),
+    respond: (name) => (name === 'dash.startFeatureAgent' ? { started: true } : undefined)
+  }
+  await withApp(d, async ({ document, win, requests, confirms, emit }: any) => {
+    await tick()
+    const starts = () => requests.filter((r: any) => r.name === 'dash.startFeatureAgent')
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    opts.orca = snapshot([workspace('ws-new', 'feat/room', null, 'repo:2')], [], twoOrcaProjects)
+    emit('orca.changed', { at: Date.now() })
+    await waitFor(() => Boolean(document.querySelector('[data-act=ws-open][data-id=ws-new]')), 'the new workspace')
+    submitDialog(document, win)
+    await tick()
+    await tick()
+    assert.equal(confirms[0], 'Start an agent on “Room placement” in ws-new? It will read the feature’s wiki page to plan and work in GitLab.')
+    assert.deepEqual(starts().map((r: any) => r.input), [{ projectId: p.id, feature: ROOM_URL }])
+    // Now the workspace's agent is busy: the row can no longer start.
+    opts.orca = snapshot([], [], twoOrcaProjects)
+    emit('orca.changed', { at: Date.now() })
+    await waitFor(() => !document.querySelector('[data-act=ws-open]'), 'the workspace to go')
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    opts.orca = snapshot([workspace('ws-busy', 'feat/room', 'working', 'repo:2')], [], twoOrcaProjects)
+    emit('orca.changed', { at: Date.now() })
+    await waitFor(() => !document.querySelector('[data-act=feature-start]'), 'Start agent to go')
+    submitDialog(document, win)
+    await tick()
+    await tick()
+    assert.equal(document.querySelector('#toast').textContent, 'This feature can no longer be started here. Check its row.')
+    assert.equal(confirms.length, 1)
+    assert.equal(starts().length, 1)
+  }, opts)
+})
+
+test('Start agent is disabled while its start is pending', async () => {
+  const { d, p } = demoProject()
+  const pending = deferred()
+  await withApp(d, async ({ document, requests }: any) => {
+    await tick()
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.equal(document.querySelector('[data-act=feature-start]').disabled, true)
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.equal(requests.filter((r: any) => r.name === 'dash.startFeatureAgent').length, 1)
+    pending.resolve({ started: true })
+    await tick()
+    await tick()
+    assert.equal(document.querySelector('[data-act=feature-start]').disabled, false)
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([workspace('ws1', 'feat/room', 'done')]),
+    respond: (name) => (name === 'dash.startFeatureAgent' ? pending.promise : undefined)
+  })
+})
+
+test('Resume sends one request and is disabled while pending', async () => {
+  const { d, p } = demoProject()
+  const pending = deferred()
+  await withApp(d, async ({ document, requests }: any) => {
+    await tick()
+    const resume = () => document.querySelector('[data-act=agent-resume]')
+    resume().click()
+    resume().click()
+    await tick()
+    assert.equal(resume().disabled, true)
+    resume().click()
+    await tick()
+    assert.deepEqual(requests.filter((r: any) => r.name === 'dash.resumeAgent').map((r: any) => r.input), [{ workspaceId: 'ws1' }])
+    pending.resolve({ started: true })
+    await tick()
+    await tick()
+    assert.equal(resume().disabled, false)
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([workspace('ws1', 'feat/room', 'done')], [session('ws1')]),
+    respond: (name) => (name === 'dash.resumeAgent' ? pending.promise : undefined)
   })
 })
 
