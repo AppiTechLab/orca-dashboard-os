@@ -748,6 +748,24 @@ test('a partly failed sync says which repository failed', async () => {
   }, { respond: (name) => name === 'dash.syncGitlab' ? { added: 1, updated: 0, failed: [{ url: GL_API, message: `${GL_API}: GitLab returned HTTP 404` }] } : undefined })
 })
 
+test('the project card names each repository the last sync could not read', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Demo', gitlabUrl: GL, repos: [{ orcaProjectId: null, gitlabUrl: GL_API }] })
+  p.gitlabLastSyncedAt = Date.now() - 60_000
+  p.gitlabSyncFailed = [{ url: GL_API, message: 'GitLab returned <b>HTTP 500</b> for gitlab.com.' }]
+  await withApp(d, async ({ document }: any) => {
+    const card = document.querySelector('.card')
+    assert.ok(card.textContent.includes('Last synced'))
+    const lines = [...card.querySelectorAll('.sync-failed')].map((el: any) => el.textContent.trim())
+    assert.deepEqual(lines, [`Could not sync ${GL_API}: GitLab returned <b>HTTP 500</b> for gitlab.com.`])
+    assert.equal(card.querySelectorAll('b').length, 0)
+  })
+  p.gitlabSyncFailed = []
+  await withApp(d, async ({ document }: any) => {
+    assert.equal(document.querySelectorAll('.card .sync-failed').length, 0)
+  })
+})
+
 test('saving the editor untouched keeps stored repositories, even when Orca does not list them', async () => {
   for (const orca of [snapshot([], [], twoOrcaProjects), snapshot([], [], [])]) {
     const { d } = demoProject()

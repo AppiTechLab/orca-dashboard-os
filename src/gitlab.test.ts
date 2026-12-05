@@ -112,20 +112,49 @@ test('syncs issues from every linked GitLab project', async () => {
   assert.deepEqual(urls, ['https://gitlab.com/example/api/-/issues/1', 'https://gitlab.com/example/app/-/issues/1'])
 })
 
-test('one failing repository does not stop the others', async () => {
+// Failing repositories answer 5xx: a 401/403/404 from the token host without a token would fall back
+// to the real glab CLI, a live call with the developer's credentials.
+test('one failing repository does not stop the others, and the project remembers which failed', async () => {
   const { dir, projectId } = twoRepos()
   const summary = await syncGitlab(dir, projectId, async (input) =>
-    String(input).includes('example%2Fapi') ? new Response(null, { status: 404 }) : page([issue]))
+    String(input).includes('example%2Fapi') ? new Response(null, { status: 500 }) : page([issue]))
   assert.equal(summary.added, 1)
   assert.equal(summary.failed.length, 1)
   assert.equal(summary.failed[0].url, 'https://gitlab.com/example/api')
-  assert.ok(store.read(dir).projects[0].gitlabLastSyncedAt)
+  const project = store.read(dir).projects[0]
+  assert.ok(project.gitlabLastSyncedAt)
+  assert.deepEqual(project.gitlabSyncFailed, [{ url: 'https://gitlab.com/example/api', message: 'GitLab returned HTTP 500 for gitlab.com.' }])
+  await syncGitlab(dir, projectId, async () => page([issue]))
+  assert.deepEqual(store.read(dir).projects[0].gitlabSyncFailed, [])
 })
 
-test('syncing throws when every repository fails', async () => {
+test('sync failures are normalized to a list of url and message', () => {
+  const data = store.normalize({ projects: [
+    { id: 'a' },
+    { id: 'b', gitlabSyncFailed: 'broken' },
+    { id: 'c', gitlabSyncFailed: [{ url: 'https://gitlab.com/example/api', message: 'down', extra: 1 }, { url: 3 }, null] }
+  ] })
+  assert.deepEqual(data.projects.map((p: any) => p.gitlabSyncFailed), [[], [], [{ url: 'https://gitlab.com/example/api', message: 'down' }]])
+})
+
+test('an invalid hand-edited repository URL fails only that repository', async () => {
   const { dir, projectId } = twoRepos()
-  await assert.rejects(syncGitlab(dir, projectId, async () => new Response(null, { status: 503 })), /HTTP 503/)
+  store.mutate(dir, (data: any) => { data.projects[0].repos[0].gitlabUrl = 'http://gitlab.com/example/api' })
+  const summary = await syncGitlab(dir, projectId, async () => page([issue]))
+  assert.equal(summary.added, 1)
+  assert.equal(summary.failed.length, 1)
+  assert.equal(summary.failed[0].url, 'http://gitlab.com/example/api')
+  assert.match(summary.failed[0].message, /HTTPS GitLab project URL/)
+})
+
+test('syncing throws when every repository fails, naming the repository when several are linked', async () => {
+  const { dir, projectId } = twoRepos()
+  await assert.rejects(syncGitlab(dir, projectId, async () => new Response(null, { status: 503 })),
+    (error: Error) => error.message.startsWith('https://gitlab.com/example/app: GitLab returned HTTP 503'))
   assert.equal(store.read(dir).projects[0].gitlabLastSyncedAt ?? null, null)
+  const single = setup()
+  await assert.rejects(syncGitlab(single.dir, single.projectId, async () => new Response(null, { status: 503 })),
+    (error: Error) => error.message === 'GitLab returned HTTP 503 for gitlab.example.')
 })
 
 const mr = (iid: number, extra: Record<string, unknown> = {}) => ({

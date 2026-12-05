@@ -121,6 +121,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (active) return active
     const pull = syncGitlab(root, projectId).then((result) => {
       retryAfter.delete(key)
+      for (const f of result.failed) orca.log(`GitLab sync could not read ${f.url}: ${f.message}`)
       return result
     }).catch((error) => {
       retryAfter.set(key, Date.now() + GITLAB_SYNC_INTERVAL)

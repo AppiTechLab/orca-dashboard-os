@@ -101,6 +101,23 @@ test('syncing a linked GitLab project updates the dashboard and notifies open pa
   }
 })
 
+test('a repository that fails to sync is logged', async () => {
+  const dir = tempDir()
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const worker = await mountWorker(main, { host })
+  const { result } = store.apply(dir, 'addProject', { name: 'Portal', gitlabUrl: 'https://gitlab.example/org/portal' })
+  store.apply(dir, 'updateProject', { id: result.id, patch: { repos: [{ gitlabUrl: 'https://gitlab.example/org/api' }] } })
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => String(url).includes('org%2Fapi') ? new Response(null, { status: 500 }) : Response.json([])
+  try {
+    await worker.request('dash.syncGitlab', { projectId: result.id })
+    assert.ok(worker.logs.some((line) => line.includes('https://gitlab.example/org/api') && line.includes('HTTP 500')), worker.logs.join('\n'))
+  } finally {
+    globalThis.fetch = originalFetch
+    await worker.deactivate()
+  }
+})
+
 test('automatic GitLab sync polls only opted-in, overdue projects and retries a failed project later', async () => {
   const dir = tempDir()
   for (const name of ['scheduled', 'failing', 'manual']) {

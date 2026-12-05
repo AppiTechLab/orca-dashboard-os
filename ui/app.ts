@@ -581,7 +581,8 @@ function renderProjects(i: number, total: number): string {
           <div class="meta" style="margin-top:4px"><span>${done}/${tasks.length} done</span><span class="sep"></span><span>${open} open</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
         ${next ? `<div class="next"><b>Next</b>${esc(clip(next, 90))}</div>` : ''}
         ${projectRepos(p).some((r) => r.gitlabUrl) ? `<div><button class="btn sm" data-act="gitlab-sync" data-id="${esc(p.id)}" data-key="gs-${esc(p.id)}" ${syncingProjects.has(p.id) ? 'disabled' : ''}>${icon('refresh', 14)}${syncingProjects.has(p.id) ? 'Syncing…' : 'Sync GitLab issues'}</button>
-          ${p.gitlabLastSyncedAt ? `<span class="meta" title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}</span>` : ''}</div>` : ''}
+          ${p.gitlabLastSyncedAt ? `<span class="meta" title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}</span>` : ''}
+          ${(p.gitlabSyncFailed ?? []).map((f: any) => `<div class="meta sync-failed">Could not sync ${esc(f.url)}: ${esc(f.message)}</div>`).join('')}</div>` : ''}
         <div class="card-foot">
           <span title="${esc(at ? abs(at) : '')}">${at ? `Touched ${rel(at)}` : ''}</span>
           <span class="w-actions">
