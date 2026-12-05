@@ -19,7 +19,7 @@ test('parses groups, rows, links and descriptions from a Features page', () => {
   assert.equal(planned.noteUrl, 'https://gitlab.com/example/demo-app/-/milestones/1')
   assert.deepEqual(planned.features[0], {
     state: '🔀', name: 'Room placement', url: 'https://wiki.appitech.hevs.ch/doc/room-placement-AbCdE12345',
-    description: 'branch claude/x, merged into main',
+    description: 'branch claude/x, merged into main', branch: 'claude/x',
     issueUrl: 'https://gitlab.com/example/demo-app/-/work_items/1', issueLabel: '#1', done: false
   })
   assert.equal(planned.features[1].description, 'branch feat/score, logs to check — on a headset')
@@ -33,6 +33,22 @@ test('parses groups, rows, links and descriptions from a Features page', () => {
   ])
   const all = groups.flatMap((g) => g.features.map((f) => f.name))
   assert.ok(!all.includes('Not a row') && !all.some((n) => /headset/.test(n)))
+})
+
+const featureOf = (line: string) => parseFeatures(`## G\n\n${line}\n`)[0].features[0]
+
+test('a feature line gives its branch', () => {
+  const feature = featureOf('- [ ] 🔧 [**Room placement**](/doc/room-placement-aaaaaaaaaa) — branch `claude/room-placement`, tested on device #PM/feature')
+  assert.equal(feature.branch, 'claude/room-placement')
+  const [planned, later] = parseFeatures(fixture)
+  assert.deepEqual(planned.features.map((f) => f.branch), ['claude/x', 'feat/score', null])
+  assert.deepEqual(later.features.map((f) => f.branch), ['feat/ci', null])
+})
+
+test('the branch is the code span after the word branch, not any code span', () => {
+  assert.equal(featureOf('- [ ] 🔧 **Room** — uses `RoomKit`, branch `feat/x` #PM/feature').branch, 'feat/x')
+  assert.equal(featureOf('- [ ] 🔧 **Room** — uses `RoomKit` only #PM/feature').branch, null)
+  assert.equal(featureOf('- [ ] 🔧 **Room** #PM/feature').branch, null)
 })
 
 test('a page without feature lines parses to no groups', () => {
@@ -109,6 +125,16 @@ test('a fresh fetch is returned even when the cache cannot be written', async ()
   assert.deepEqual([result.stale, result.error, result.groups.length], [false, null, 2])
 })
 
+test('a cached copy without branch reads as null', async () => {
+  const dir = temp()
+  const feature = { state: '🔧', name: 'A', url: null, description: '', issueUrl: null, issueLabel: null, done: false }
+  fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ proj_demo: { page, title: 'T', fetchedAt: 1, groups: [
+    { title: 'G', features: [feature, { ...feature, name: 'B', branch: 7 }, { ...feature, name: 'C', branch: 'feat/c' }] }
+  ] } }))
+  const result = await loadFeatures(dir, project, { fetcher: fakeWiki().fetcher, env: {} })
+  assert.deepEqual(result.groups[0].features.map((f) => f.branch), [null, null, 'feat/c'])
+})
+
 test('a corrupted cache is cleaned before it is shown', async () => {
   const dir = temp()
   fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ proj_demo: { page, title: 7, fetchedAt: 'x', groups: [
@@ -118,6 +144,6 @@ test('a corrupted cache is cleaned before it is shown', async () => {
   ] } }))
   const result = await loadFeatures(dir, project, { fetcher: fakeWiki(401).fetcher, env })
   assert.equal(result.stale, true)
-  assert.deepEqual(result.groups, [{ title: 'Ok', note: null, noteUrl: null, features: [{ state: null, name: '5', url: null, description: '', issueUrl: null, issueLabel: null, done: true }] }])
+  assert.deepEqual(result.groups, [{ title: 'Ok', note: null, noteUrl: null, features: [{ state: null, name: '5', url: null, description: '', branch: null, issueUrl: null, issueLabel: null, done: true }] }])
   assert.deepEqual([result.title, result.fetchedAt], [null, null])
 })
