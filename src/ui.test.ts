@@ -674,3 +674,76 @@ test('project editor saves the Features page link', async () => {
     assert.equal(data.projects[0].featuresPage, featuresPage)
   })
 })
+
+const sendEditor = async (document: any, win: any) => {
+  submitDialog(document, win)
+  await tick()
+  await tick()
+}
+const updates = (requests: any[]) => requests.filter((r: any) => r.name === 'dash.op' && r.input.op === 'updateProject').map((r: any) => r.input.args.patch)
+
+test('project editor adds and removes repositories and saves the meeting notes link', async () => {
+  const { d } = demoProject()
+  const notes = 'https://wiki.appitech.hevs.ch/doc/meetings-AbCdE12345'
+  await withApp(d, async ({ document, win, data, requests }: any) => {
+    document.querySelector('[data-act=project-edit]').click()
+    assert.equal(document.querySelectorAll('#dlg [name=repoOrca]').length, 0)
+    document.querySelector('#dlg [data-repo-add]').click()
+    document.querySelector('#dlg [data-repo-add]').click()
+    assert.equal(document.querySelectorAll('#dlg [name=repoOrca]').length, 2)
+    // An empty row is not sent.
+    document.querySelectorAll('#dlg [name=repoOrca]')[0].value = 'repo:2'
+    document.querySelectorAll('#dlg [name=repoGitlab]')[0].value = GL_API
+    document.querySelector('#p-notes').value = notes
+    await sendEditor(document, win)
+    assert.deepEqual(updates(requests)[0].repos, [{ orcaProjectId: 'repo:2', gitlabUrl: GL_API }])
+    assert.equal(updates(requests)[0].meetingNotes, notes)
+    assert.deepEqual(data.projects[0].repos, [{ orcaProjectId: 'repo:2', gitlabUrl: GL_API }])
+    document.querySelector('[data-act=project-edit]').click()
+    assert.equal(document.querySelectorAll('#dlg [name=repoOrca]').length, 1)
+    assert.equal(document.querySelector('#dlg [name=repoGitlab]').value, GL_API)
+    document.querySelector('#dlg [data-repo-remove]').click()
+    await sendEditor(document, win)
+    assert.deepEqual(updates(requests)[1].repos, [])
+    assert.deepEqual(data.projects[0].repos, [])
+    assert.equal(data.projects[0].meetingNotes, notes)
+  }, { orca: snapshot([], [], twoOrcaProjects) })
+})
+
+test('an Orca project linked as an additional repository is not offered as new', async () => {
+  const { d } = twoRepos()
+  store.ops.addProject(d, { name: 'Other', orcaProjectId: 'repo:3' })
+  const projects = [...twoOrcaProjects, orcaProject('repo:3', 'demo-web'), orcaProject('repo:4', 'demo-cli')]
+  await withApp(d, async ({ document }: any) => {
+    assert.ok(!document.querySelector('[data-act=discover-add][data-id="repo:1"]'))
+    assert.ok(!document.querySelector('[data-act=discover-add][data-id="repo:2"]'))
+    assert.ok(!document.querySelector('[data-act=discover-add][data-id="repo:3"]'))
+    assert.ok(document.querySelector('[data-act=discover-add][data-id="repo:4"]'))
+    // The editor leaves out Orca projects of other dashboard projects, but keeps its own.
+    document.querySelector('[data-act=project-edit][data-id="' + d.projects[0].id + '"]').click()
+    document.querySelector('#dlg [data-repo-add]').click()
+    const offered = [...document.querySelectorAll('#dlg [name=repoOrca]')].pop().querySelectorAll('option')
+    assert.deepEqual([...offered].map((o: any) => o.value), ['', 'repo:1', 'repo:2', 'repo:4'])
+  }, { orca: snapshot([], [], projects) })
+})
+
+test('a project card shows an agent working in any of its repositories', async () => {
+  const { d } = twoRepos()
+  await withApp(d, async ({ document }: any) => {
+    assert.ok(document.querySelector('.card .live').textContent.includes('Agent working'))
+  }, { orca: snapshot([workspace('ws2', 'feat/x', 'working', 'repo:2')], [], twoOrcaProjects) })
+  await withApp(d, async ({ document }: any) => {
+    assert.equal(document.querySelector('.card .live'), null)
+  }, { orca: snapshot([workspace('ws2', 'feat/x', 'idle', 'repo:2')], [], twoOrcaProjects) })
+})
+
+test('a partly failed sync says which repository failed', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Demo', gitlabUrl: GL, repos: [{ orcaProjectId: null, gitlabUrl: GL_API }] })
+  await withApp(d, async ({ document, requests }: any) => {
+    document.querySelector('[data-act=gitlab-sync]').click()
+    await waitFor(() => document.querySelector('#toast').textContent !== '', 'the sync toast')
+    assert.equal(document.querySelector('#toast').textContent, `Synced, but 1 of 2 repositories failed: ${GL_API}: GitLab returned HTTP 404`)
+    assert.deepEqual(requests.filter((r: any) => r.name === 'dash.syncGitlab').map((r: any) => r.input), [{ projectId: p.id }])
+  }, { respond: (name) => name === 'dash.syncGitlab' ? { added: 1, updated: 0, failed: [{ url: GL_API, message: `${GL_API}: GitLab returned HTTP 404` }] } : undefined })
+})

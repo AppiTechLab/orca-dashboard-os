@@ -280,3 +280,12 @@ test('project launchers are per project, safe and stable', () => {
   assert.equal(store.ensureProjectLauncher(dir, { id: 'prj_cccccc333333', name: '!!!' }).endsWith(`${path.sep}project-333333.orcadash`), true)
   assert.equal(store.projectIdFromLauncher('Dashboard OS launcher.\n'), null)
 })
+
+test('addProject keeps additional repositories and refuses an Orca project linked elsewhere', () => {
+  const d = store.emptyData()
+  store.ops.addProject(d, { name: 'First', orcaProjectId: 'repo:1' })
+  const p = store.ops.addProject(d, { name: 'Second', orcaProjectId: 'repo:2', repos: [{ orcaProjectId: 'repo:3', gitlabUrl: 'https://gitlab.com/example/api' }] })
+  assert.deepEqual(p.repos, [{ orcaProjectId: 'repo:3', gitlabUrl: 'https://gitlab.com/example/api' }])
+  assert.throws(() => store.ops.addProject(d, { name: 'Third', repos: [{ orcaProjectId: 'repo:1' }] }), /already linked to "First"/)
+  assert.equal(d.projects.length, 2)
+})

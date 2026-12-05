@@ -332,6 +332,12 @@ table.features tr.needs-you td.agent { color: var(--warn); font-weight: 650; }
 fieldset.choices { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s2); }
 fieldset.choices legend { padding: 0; margin-bottom: var(--s2); color: var(--muted-fg); font-size: 12px; font-weight: 600; }
 fieldset.choices label { display: flex; align-items: center; gap: var(--s2); }
+fieldset.repos { border: 1px solid var(--border); border-radius: 8px; margin: 0; padding: var(--s2) var(--s3) var(--s3); display: grid; gap: var(--s2); }
+fieldset.repos legend { padding: 0 var(--s1); color: var(--muted-fg); font-size: 12px; font-weight: 600; }
+#repo-rows { display: grid; gap: var(--s2); }
+.repo-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: var(--s2); align-items: center; }
+.repo-row select, .repo-row input { min-height: 34px; }
+@media (max-width: 640px) { .repo-row { grid-template-columns: 1fr; } }
 @media (max-width: 640px) {
   body.project .shell { padding: var(--s4); }
   table.features thead { display: none; }

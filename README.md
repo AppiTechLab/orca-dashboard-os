@@ -6,7 +6,7 @@ splits **Day work** from **Home & side** projects, and your bots and agents can 
 
 ## Install
 
-Needs Orca 1.4.259 or newer, with plugins turned on (Settings → Plugins → *Turn on plugins*).
+Needs Orca 1.4.291 or newer, with plugins turned on (Settings → Plugins → *Turn on plugins*).
 
 ```sh
 # 1. Install. Orca first shows the access it asks for and prints an approval fingerprint.
@@ -30,8 +30,9 @@ Then, in Orca:
 **What it asks for, and why:** it runs a Node worker on your machine (to read and write
 `~/orca/dashboard/dashboard.json`). It reads your projects, workspaces and agent status (*Last worked
 on*, *Projects*). It reads the titles of your past agent sessions, never their content. It opens
-workspaces and files (*Open* buttons and the full view), and starts agents (the hand-to-agent button
-only, after you confirm). The optional GitLab sync reads issues from a project you link, and a
+workspaces and files (*Open* buttons and the full view), creates a workspace when you start an agent on a
+feature that has none, and starts or resumes agents (the hand-to-agent button and the project page's
+*Start agent*, *Resume* and *Plan features from notes*, each only after you confirm). The optional GitLab sync reads issues from a project you link, and a
 project page reads the Appitech wiki Features page you link to it.
 
 **Updating:** `orca plugin update tonykey.dashboard-os` (or `--all`). New access always asks for
@@ -85,6 +86,21 @@ dash update-project "Client portal" --gitlab https://gitlab.com/my-group/client-
 dash sync-gitlab --project "Client portal"
 ```
 
+#### Several repositories
+
+A project can link more than one repository. The project editor's *Orca project* and *GitLab project
+URL* are the first one; under **More repositories**, **Add repository** adds a row for each other
+Orca project and its GitLab URL. An Orca project can belong to one dashboard project only. Sync,
+the *Agent working* badge, workspace counts and the project page use every linked repository. If one
+repository fails to sync, the others still do, and the message names the one that failed.
+
+```sh
+dash update-project "Client portal" --add-repo repo-id,https://gitlab.com/my-group/client-api
+dash update-project "Client portal" --remove-repo https://gitlab.com/my-group/client-api
+```
+
+`--remove-repo` takes the Orca project id or the GitLab URL of the repository to unlink.
+
 ### Appitech wiki pages
 
 Select **Wiki pages** on a project card to see pages pinned in the project editor and pages
@@ -98,14 +114,36 @@ browser instead.
 
 Click a project's name on its card to open that project's page in Orca's main area. The top shows
 where the project stands: space, status, phase, goal, task progress, *Next*, and links to its
-Features page, GitLab project and Orca workspace. Below, its features come from the project's
-Appitech wiki **Features** page, one table per planned version and then *Not planned yet*: each
-row shows the feature's state (💡 idea · 🔧 on a branch · 🔀 merged · 🚀 in a release), its name
-linked to its wiki page, a short description and its issue. Done lines stay at the end, dimmed.
+Features page, GitLab project and Orca workspace.
 
-Link the page in the project editor (**Wiki Features page**, a `…/doc/…` link) or with
-`dash update-project "Name" --features <url>`. Without one, a pinned wiki page whose link starts
-with `features-` is used.
+Below, one row per feature listed on the project's Appitech wiki **Features** page, in the wiki's
+own groups and order. Only the feature's name, link, branch and issue link come from the wiki. The
+rest is read live: the Orca workspace and its last activity, the agent's state (*Working*, *Needs
+you*, *Done*), the GitLab merge request and the issue's state. Workspaces whose branch is on no
+feature line are listed last. A **wiki behind** mark appears when the wiki's state lags what git and
+GitLab show, for example a feature still marked as an idea that already has work or a merged request.
+
+Each row has actions:
+
+- **Open** opens the feature's workspace.
+- **Resume** resumes the feature's last agent session.
+- **Start agent** asks first, then starts an agent on the feature. When the feature has no workspace
+  it creates one, and asks which repository to use when several are linked.
+- **Plan features from notes** (at the top) asks first, then starts an agent that reads the project's
+  wiki meeting notes and proposes features. It waits for your go-ahead before writing to the wiki.
+
+A started agent is told to read the feature's wiki page to plan, and to track and deliver the work
+in GitLab. The dashboard itself never writes to the wiki or to GitLab: it only reads them.
+
+Link the pages in the project editor (**Wiki Features page** and **Wiki meeting notes**, both
+`…/doc/…` links) or from a terminal:
+
+```sh
+dash update-project "Name" --features <url>
+dash update-project "Name" --notes <url>
+```
+
+Without a Features page, a pinned wiki page whose link starts with `features-` is used.
 
 Reading the wiki needs an Outline API key with read access: create one in the wiki under
 *Settings → API*, and set `DASH_OUTLINE_TOKEN` to it in the environment that starts Orca, then

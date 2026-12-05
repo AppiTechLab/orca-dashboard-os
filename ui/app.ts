@@ -99,11 +99,15 @@ function whoHtml(id: string, withName = true) {
 function orcaProjectFor(dashProject: any) {
   return dashProject?.orcaProjectId ? state.orca.projects.find((p) => p.id === dashProject.orcaProjectId) : null
 }
+function linkedOrcaIds(p: any): Set<string> {
+  return new Set(projectRepos(p).map((r) => r.orcaProjectId).filter((id): id is string => Boolean(id)))
+}
 function dashProjectForOrca(orcaProjectId: string | null) {
-  return orcaProjectId ? state.data.projects.find((p: any) => p.orcaProjectId === orcaProjectId) : null
+  return orcaProjectId ? state.data.projects.find((p: any) => linkedOrcaIds(p).has(orcaProjectId)) : null
 }
 function lastActivity(p: any): number {
-  const ws = state.orca.workspaces.filter((w) => p.orcaProjectId && w.projectId === p.orcaProjectId)
+  const ids = linkedOrcaIds(p)
+  const ws = state.orca.workspaces.filter((w) => w.projectId && ids.has(w.projectId))
   return Math.max(p.touchedAt || 0, ...ws.map((w) => w.lastActivityAt || 0))
 }
 
@@ -566,7 +570,8 @@ function renderProjects(i: number, total: number): string {
       const nextTask = rankTasks(tasks.filter((t: any) => t.status !== 'done'))[0]
       const next = p.next || nextTask?.title || ''
       const linked = orcaProjectFor(p)
-      const running = state.orca.workspaces.some((w) => w.projectId === p.orcaProjectId && w.state === 'working')
+      const repoIds = linkedOrcaIds(p)
+      const running = state.orca.workspaces.some((w) => w.projectId && repoIds.has(w.projectId) && w.state === 'working')
       return `<article class="card ${esc(p.status)}${state.projectFilter === p.id ? ' selected' : ''}">
         <div class="card-head">
           <div><h3><button class="title-link" data-act="project-page" data-id="${esc(p.id)}" data-key="pp-${esc(p.id)}" title="Open the project page">${esc(p.name)}</button></h3><div class="phase">${p.phase ? esc(p.phase) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
@@ -575,7 +580,7 @@ function renderProjects(i: number, total: number): string {
         <div><div class="bar ${esc(p.space || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(p.name)} progress"><i style="width:${pct}%"></i></div>
           <div class="meta" style="margin-top:4px"><span>${done}/${tasks.length} done</span><span class="sep"></span><span>${open} open</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
         ${next ? `<div class="next"><b>Next</b>${esc(clip(next, 90))}</div>` : ''}
-        ${p.gitlabUrl ? `<div><button class="btn sm" data-act="gitlab-sync" data-id="${esc(p.id)}" data-key="gs-${esc(p.id)}" ${syncingProjects.has(p.id) ? 'disabled' : ''}>${icon('refresh', 14)}${syncingProjects.has(p.id) ? 'Syncing…' : 'Sync GitLab issues'}</button>
+        ${projectRepos(p).some((r) => r.gitlabUrl) ? `<div><button class="btn sm" data-act="gitlab-sync" data-id="${esc(p.id)}" data-key="gs-${esc(p.id)}" ${syncingProjects.has(p.id) ? 'disabled' : ''}>${icon('refresh', 14)}${syncingProjects.has(p.id) ? 'Syncing…' : 'Sync GitLab issues'}</button>
           ${p.gitlabLastSyncedAt ? `<span class="meta" title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}</span>` : ''}</div>` : ''}
         <div class="card-foot">
           <span title="${esc(at ? abs(at) : '')}">${at ? `Touched ${rel(at)}` : ''}</span>
@@ -590,7 +595,7 @@ function renderProjects(i: number, total: number): string {
       </article>`
     })
     .join('')
-  const linkedIds = new Set(state.data.projects.map((p: any) => p.orcaProjectId).filter(Boolean))
+  const linkedIds = new Set(state.data.projects.flatMap((p: any) => [...linkedOrcaIds(p)]))
   const fresh = state.orca.projects.filter((o) => !o.hidden && !linkedIds.has(o.id) && !state.data.ignoredOrcaProjects.includes(o.id))
   const discover = fresh.length
     ? `<div class="discover"><div class="eyebrow">New in Orca: sort into a space</div><ul class="list">${fresh
@@ -826,7 +831,15 @@ function showProjectWiki(id: string) {
 function editProject(id: string | null, preset: any = {}) {
   const p = id ? project(id) : { name: '', space: space() === 'all' ? null : space(), status: 'active', phase: '', next: '', goal: '', orcaProjectId: null, ...preset }
   if (!p) return
-  const orcaOpts = opt('', 'Not linked', p.orcaProjectId || '') + state.orca.projects.map((o) => opt(o.id, o.name, p.orcaProjectId)).join('')
+  // Orca projects linked to another dashboard project are not offered; this project's own stay.
+  const taken = new Set(state.data.projects.filter((x: any) => x.id !== id).flatMap((x: any) => [...linkedOrcaIds(x)]))
+  const free = state.orca.projects.filter((o) => !taken.has(o.id))
+  const orcaSelect = (selected: string | null) => opt('', 'Not linked', selected || '') + free.map((o) => opt(o.id, o.name, selected)).join('')
+  const orcaOpts = orcaSelect(p.orcaProjectId)
+  const repoRow = (r: { orcaProjectId?: string | null; gitlabUrl?: string | null }) =>
+    `<div class="repo-row"><select name="repoOrca" aria-label="Orca project">${orcaSelect(r.orcaProjectId ?? null)}</select>
+       <input type="url" name="repoGitlab" aria-label="GitLab project URL" value="${esc(r.gitlabUrl)}" placeholder="https://gitlab.com/group/project">
+       <button type="button" class="btn sm ghost" data-repo-remove>Remove</button></div>`
   openDialog(
     `<h2>${id ? 'Edit project' : 'New project'}</h2>
      <div class="field"><label for="p-name">Name</label><input id="p-name" name="name" required value="${esc(p.name)}"></div>
@@ -839,8 +852,12 @@ function editProject(id: string | null, preset: any = {}) {
      <div class="field"><label for="p-goal">Goal</label><textarea id="p-goal" name="goal">${esc(p.goal)}</textarea></div>
      <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId">${orcaOpts}</select></div>
      <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
+     <fieldset class="repos"><legend>More repositories</legend>
+       <div id="repo-rows">${(Array.isArray(p.repos) ? p.repos : []).map(repoRow).join('')}</div>
+       <button type="button" class="btn sm" data-repo-add>Add repository</button></fieldset>
      <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues every 15 minutes while Orca is running</label>
      <div class="field"><label for="p-features">Wiki Features page</label><input id="p-features" type="url" name="featuresPage" value="${esc(p.featuresPage)}" placeholder="https://wiki.appitech.hevs.ch/doc/features-…"></div>
+     <div class="field"><label for="p-notes">Wiki meeting notes</label><input id="p-notes" type="url" name="meetingNotes" value="${esc(p.meetingNotes)}" placeholder="https://wiki.appitech.hevs.ch/doc/…"></div>
      <div class="field"><label for="p-wiki">Pinned Appitech wiki pages (one URL per line)</label><textarea id="p-wiki" name="wikiPages" rows="3">${esc(Array.isArray(p.wikiPages) ? p.wikiPages.join('\n') : '')}</textarea></div>
      ${foot(id ? 'Delete project' : undefined)}`,
     async (f, action) => {
@@ -860,12 +877,31 @@ function editProject(id: string | null, preset: any = {}) {
         gitlabUrl: String(f.get('gitlabUrl') || '').trim() || null,
         gitlabAutoSync: f.get('gitlabAutoSync') === 'on',
         featuresPage: String(f.get('featuresPage') || '').trim() || null,
+        meetingNotes: String(f.get('meetingNotes') || '').trim() || null,
+        repos: f.getAll('repoOrca')
+          .map((o, i) => ({ orcaProjectId: String(o) || null, gitlabUrl: String(f.getAll('repoGitlab')[i] ?? '').trim() || null }))
+          .filter((r) => r.orcaProjectId || r.gitlabUrl),
         wikiPages: String(f.get('wikiPages') || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       }
       if (id) await op('updateProject', { id, patch }, 'Saved')
       else await op('addProject', patch, 'Project added')
     }
   )
+  const form = $('#dlg form')
+  form.addEventListener('click', (e) => {
+    const target = e.target as HTMLElement
+    if (target.closest('[data-repo-add]')) {
+      e.preventDefault()
+      const row = document.createElement('div')
+      row.innerHTML = repoRow({})
+      $('#repo-rows').append(row.firstElementChild!)
+    } else {
+      const remove = target.closest('[data-repo-remove]')
+      if (!remove) return
+      e.preventDefault()
+      remove.closest('.repo-row')?.remove()
+    }
+  })
 }
 
 function editIdea(id: string) {
@@ -1033,7 +1069,11 @@ async function onAction(el: HTMLElement) {
       try {
         const result = await request('dash.syncGitlab', { projectId: id })
         await load()
-        toast(`GitLab issues synced · ${result.added} added · ${result.updated} updated`)
+        const failed = result.failed ?? []
+        const total = projectRepos(project(id)).filter((r) => r.gitlabUrl).length
+        toast(failed.length
+          ? `Synced, but ${failed.length} of ${total} repositories failed: ${failed[0].message}`
+          : `GitLab issues synced · ${result.added} added · ${result.updated} updated`)
       } finally {
         syncingProjects.delete(id)
         render()
