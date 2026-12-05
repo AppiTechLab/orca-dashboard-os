@@ -5,7 +5,9 @@ import '../src/protocol'
 import type { OrcaSnapshot, View } from '../src/protocol'
 import { icon } from './icons'
 import { css } from './styles'
-import { projectWikiPages, wikiPageUrl, wikiSearchUrl } from '../lib/wiki.mjs'
+import { featuresPageFor, projectWikiPages, wikiPageUrl, wikiSearchUrl } from '../lib/wiki.mjs'
+import type { FeaturesResult } from '../lib/outline.mjs'
+import { renderFeatures, renderProjectHeader } from './project'
 
 type Data = any
 type WidgetId = 'focus' | 'recent' | 'projects' | 'outstanding' | 'inbox'
@@ -31,7 +33,11 @@ const state = {
   projectFilter: null as string | null,
   kind: 'idea' as 'idea' | 'task' | 'log',
   error: '' as string,
-  pendingRender: false
+  pendingRender: false,
+  /** Project page only: which project, and its features as last fetched. */
+  projectId: null as string | null,
+  features: null as FeaturesResult | null,
+  featuresLoading: false
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -241,6 +247,7 @@ function render(): void {
       : `<div class="skeleton"></div><div class="skeleton"></div>`
     return
   }
+  if (state.view === 'project') return renderProjectPage()
   $('#top').innerHTML = renderTop()
   renderCaptureOptions()
   const layout = state.data.prefs.layout[state.view]
@@ -262,6 +269,54 @@ function render(): void {
     const scope = widget ? document.querySelector(`[aria-labelledby="${CSS.escape(widget)}"]`) : document
     const next = scope?.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)
     ;(next || $('#root')).focus({ preventScroll: true })
+  }
+}
+
+function renderProjectPage(): void {
+  const p = project(state.projectId)
+  $('#top').innerHTML = ''
+  $('#root').className = 'project-page'
+  if (!p) {
+    $('#root').innerHTML = '<div class="banner">This project no longer exists.</div>'
+    return
+  }
+  const tasks = state.data.tasks.filter((t: any) => t.projectId === p.id)
+  const nextTask = rankTasks(tasks.filter((t: any) => t.status !== 'done'))[0]
+  const helpers = { esc, rel, abs, icon }
+  const active = document.activeElement as HTMLElement | null
+  const focusKey = active?.getAttribute?.('data-key')
+  $('#root').innerHTML =
+    renderProjectHeader({
+      name: p.name,
+      spaceId: p.space || null,
+      spaceName: spaceName(p.space),
+      status: p.status,
+      phase: p.phase || '',
+      goal: p.goal || '',
+      done: tasks.filter((t: any) => t.status === 'done').length,
+      total: tasks.length,
+      next: p.next || nextTask?.title || '',
+      touchedAt: lastActivity(p),
+      featuresPage: featuresPageFor(p),
+      gitlabUrl: p.gitlabUrl || null,
+      orcaProjectId: orcaProjectFor(p) ? p.orcaProjectId : null,
+      running: state.orca.workspaces.some((w) => w.projectId === p.orcaProjectId && w.state === 'working')
+    }, state.features, state.featuresLoading, helpers) +
+    `<section class="project-features" aria-label="Features">${renderFeatures(state.features, state.featuresLoading, helpers)}</section>`
+  if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true })
+}
+
+async function loadFeatures(): Promise<void> {
+  if (!state.projectId || state.featuresLoading) return
+  state.featuresLoading = true
+  render()
+  try {
+    state.features = await request('dash.projectFeatures', { projectId: state.projectId })
+  } catch (error) {
+    toast((error as Error).message)
+  } finally {
+    state.featuresLoading = false
+    render()
   }
 }
 
@@ -418,7 +473,7 @@ function renderProjects(i: number, total: number): string {
       const running = state.orca.workspaces.some((w) => w.projectId === p.orcaProjectId && w.state === 'working')
       return `<article class="card ${esc(p.status)}${state.projectFilter === p.id ? ' selected' : ''}">
         <div class="card-head">
-          <div><h3>${esc(p.name)}</h3><div class="phase">${p.phase ? esc(p.phase) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
+          <div><h3><button class="title-link" data-act="project-page" data-id="${esc(p.id)}" data-key="pp-${esc(p.id)}" title="Open the project page">${esc(p.name)}</button></h3><div class="phase">${p.phase ? esc(p.phase) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
           <button class="space-tag" data-act="project-space" data-id="${esc(p.id)}" data-key="ps-${esc(p.id)}" title="Move to the other space"><span class="dot ${esc(p.space || '')}"></span>${esc(spaceName(p.space))}</button>
         </div>
         <div><div class="bar ${esc(p.space || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(p.name)} progress"><i style="width:${pct}%"></i></div>
@@ -689,6 +744,7 @@ function editProject(id: string | null, preset: any = {}) {
      <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId">${orcaOpts}</select></div>
      <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
      <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues every 15 minutes while Orca is running</label>
+     <div class="field"><label for="p-features">Wiki Features page</label><input id="p-features" type="url" name="featuresPage" value="${esc(p.featuresPage)}" placeholder="https://wiki.appitech.hevs.ch/doc/features-…"></div>
      <div class="field"><label for="p-wiki">Pinned Appitech wiki pages (one URL per line)</label><textarea id="p-wiki" name="wikiPages" rows="3">${esc(Array.isArray(p.wikiPages) ? p.wikiPages.join('\n') : '')}</textarea></div>
      ${foot(id ? 'Delete project' : undefined)}`,
     async (f, action) => {
@@ -707,6 +763,7 @@ function editProject(id: string | null, preset: any = {}) {
         orcaProjectId: String(f.get('orcaProjectId') || '') || null,
         gitlabUrl: String(f.get('gitlabUrl') || '').trim() || null,
         gitlabAutoSync: f.get('gitlabAutoSync') === 'on',
+        featuresPage: String(f.get('featuresPage') || '').trim() || null,
         wikiPages: String(f.get('wikiPages') || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       }
       if (id) await op('updateProject', { id, patch }, 'Saved')
@@ -821,6 +878,18 @@ async function onAction(el: HTMLElement) {
       return editProject(id)
     case 'project-wiki':
       return showProjectWiki(id)
+    case 'project-page': {
+      const r = await request('dash.openProject', { projectId: id })
+      if (!r.opened) toast(r.message || 'Could not open the project page')
+      return
+    }
+    case 'features-refresh':
+      return loadFeatures()
+    case 'external-link': {
+      const url = el.getAttribute('href')
+      if (url && /^https:\/\//.test(url)) await orca.host.call('shell.openExternal', { url })
+      return
+    }
     case 'wiki-search':
     case 'wiki-open': {
       const url = act === 'wiki-search' ? wikiSearchUrl(project(id).name) : wikiPageUrl(el.getAttribute('href'))
@@ -895,7 +964,7 @@ function scheduleReload() {
   reloadTimer = setTimeout(() => void load(), 150)
 }
 
-export function start(view: View): () => void {
+export function start(view: View, opts: { projectId?: string } = {}): () => void {
   const controller = new AbortController()
   const { signal } = controller
   state.data = null
@@ -907,12 +976,16 @@ export function start(view: View): () => void {
   state.filter = 'all'
   state.kind = 'idea'
   state.view = view
+  state.projectId = view === 'project' ? opts.projectId ?? null : null
+  state.features = null
+  state.featuresLoading = false
   document.body.classList.add(view)
   const style = document.createElement('style')
   style.textContent = css
   document.head.append(style)
   document.body.innerHTML = `<div class="shell"><header class="top" id="top"></header><div id="capture"></div><main id="root" class="grid" tabindex="-1"></main></div><dialog id="dlg" aria-label="Edit"></dialog><div id="toast" aria-live="polite"></div>`
-  buildCapture()
+  if (view === 'project') $('#capture').remove()
+  else buildCapture()
   render()
 
   document.addEventListener('click', (e) => {
@@ -947,12 +1020,12 @@ export function start(view: View): () => void {
       })
       return
     }
-    if (!$<HTMLDialogElement>('#dlg').open && e.altKey && ['1', '2', '3'].includes(e.key) && !e.metaKey && !e.ctrlKey) {
+    if ($('#capture-text') && !$<HTMLDialogElement>('#dlg').open && e.altKey && ['1', '2', '3'].includes(e.key) && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       return setKind((['idea', 'task', 'log'] as const)[Number(e.key) - 1])
     }
     const typing = target.matches('input, textarea, select') || target.isContentEditable
-    if (!typing && e.key === '/' && !$<HTMLDialogElement>('#dlg').open) {
+    if (!typing && e.key === '/' && !$<HTMLDialogElement>('#dlg').open && $('#capture-text')) {
       e.preventDefault()
       $<HTMLInputElement>('#capture-text').focus()
     }
@@ -973,6 +1046,7 @@ export function start(view: View): () => void {
     if (!document.hidden && state.data) render()
   }, 60_000)
   void load()
+  if (view === 'project') void loadFeatures()
   return () => {
     controller.abort()
     dataEvents.dispose()

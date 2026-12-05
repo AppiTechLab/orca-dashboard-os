@@ -1,7 +1,9 @@
+import fs from 'node:fs'
 import { Window } from 'happy-dom'
 import { assert, test } from 'orca/testing'
 import { start, toJson } from '../ui/app'
 import * as store from '../lib/store.mjs'
+import { parseFeatures } from '../lib/outline.mjs'
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -16,7 +18,7 @@ function assertJson(value: any): void {
   throw new Error('input: Invalid input')
 }
 
-async function withApp(data: any, run: (ctx: any) => Promise<void>) {
+async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: { view?: 'full' | 'project'; projectId?: string; features?: any } = {}) {
   const win = new Window({ url: 'https://dashboard.test' })
   const keys = ['window', 'document', 'CSS', 'FormData', 'AbortController', 'matchMedia', 'orca']
   const saved = keys.map((k) => Object.getOwnPropertyDescriptor(globalThis, k))
@@ -38,12 +40,13 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>) {
           return { result, data: structuredClone(data) }
         }
         if (name === 'dash.syncGitlab') return { added: 0, updated: 0 }
+        if (name === 'dash.projectFeatures') return structuredClone(opts.features)
         return { opened: true }
       }
     } }
   }
   for (const k of keys) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: globals[k] })
-  const dispose = start('full')
+  const dispose = start(opts.view ?? 'full', opts.projectId ? { projectId: opts.projectId } : undefined)
   try {
     await tick()
     await run({ document: win.document, win, data, requests, failWrites: () => { failWrites = true } })
@@ -225,5 +228,84 @@ test('checkbox completion renders immediately and keyboard shortcut focuses capt
     assert.equal(document.activeElement, document.querySelector('#root'))
     document.querySelector('#root').dispatchEvent(new win.KeyboardEvent('keydown', { key: '/', bubbles: true }))
     assert.equal(document.activeElement, document.querySelector('#capture-text'))
+  })
+})
+
+const featuresFixture = fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8')
+const featuresPage = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+const featuresResult = (extra: any = {}) => ({ page: featuresPage, title: 'Features', groups: parseFeatures(featuresFixture), fetchedAt: Date.now() - 60_000, stale: false, error: null, needsToken: false, ...extra })
+
+test('project card title opens the project page', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Portal' })
+  await withApp(d, async ({ document, requests }: any) => {
+    document.querySelector('[data-act=project-page]').click()
+    await tick()
+    assert.deepEqual(requests.filter((r: any) => r.name === 'dash.openProject').map((r: any) => r.input), [{ projectId: p.id }])
+  })
+})
+
+test('project page shows header and grouped feature rows', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Demo', phase: 'Build', goal: 'Ship the first room', featuresPage, gitlabUrl: 'https://gitlab.com/example/demo-app' })
+  store.ops.addTask(d, { title: 'Done one', projectId: p.id, status: 'done' })
+  store.ops.addTask(d, { title: 'Open one', projectId: p.id })
+  await withApp(d, async ({ document, requests }: any) => {
+    await tick()
+    const header = document.querySelector('.project-head').textContent
+    for (const text of ['Demo', 'Build', 'Ship the first room', '1/2', 'Open one']) assert.ok(header.includes(text), text)
+    assert.equal(document.querySelector('#capture'), null)
+    assert.deepEqual([...document.querySelectorAll('table.features caption .group-title')].map((c: any) => c.textContent.trim()),
+      ['demo-app 0.1 · due 2027-01-15', 'Not planned yet'])
+    const first = document.querySelector('table.features tbody tr')
+    const cells = [...first.querySelectorAll('td')].map((c: any) => c.textContent.trim())
+    assert.deepEqual(cells, ['🔀', 'Room placement', 'branch claude/x, merged into main', '#1'])
+    assert.ok(document.querySelector('table.features tbody tr:last-child').classList.contains('done'))
+    first.querySelector('a[data-act=wiki-open]').click()
+    await tick()
+    assert.equal(requests.filter((r: any) => r.name === 'dash.openWiki')[0].input.url, 'https://wiki.appitech.hevs.ch/doc/room-placement-AbCdE12345')
+    first.querySelector('a[data-act=external-link]').click()
+    await tick()
+    assert.equal(requests.filter((r: any) => r.name === 'shell.openExternal')[0].input.url, 'https://gitlab.com/example/demo-app/-/work_items/1')
+    const before = requests.filter((r: any) => r.name === 'dash.projectFeatures').length
+    document.querySelector('[data-act=features-refresh]').click()
+    await tick()
+    assert.equal(requests.filter((r: any) => r.name === 'dash.projectFeatures').length, before + 1)
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('project page empty and error states', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Demo' })
+  const cases: [any, string][] = [
+    [{ ...featuresResult(), page: null, title: null, groups: [], fetchedAt: null }, 'No Features page linked'],
+    [featuresResult({ stale: true, error: 'The wiki refused the token: check DASH_OUTLINE_TOKEN.' }), 'Showing the copy from'],
+    [featuresResult({ groups: [] }), 'No feature lines found on Features'],
+    [featuresResult({ groups: [], fetchedAt: null, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }), 'DASH_OUTLINE_TOKEN']
+  ]
+  for (const [features, text] of cases) {
+    await withApp(d, async ({ document }: any) => {
+      await tick()
+      assert.ok(document.querySelector('#root').textContent.includes(text), text)
+      if (features.stale) assert.equal(document.querySelectorAll('table.features').length, 2)
+    }, { view: 'project', projectId: p.id, features })
+  }
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    assert.ok(document.querySelector('#root').textContent.includes('This project no longer exists.'))
+  }, { view: 'project', projectId: 'proj_missing', features: featuresResult() })
+})
+
+test('project editor saves the Features page link', async () => {
+  const d = store.emptyData()
+  store.ops.addProject(d, { name: 'Demo' })
+  await withApp(d, async ({ document, data, win }: any) => {
+    document.querySelector('[data-act=project-edit]').click()
+    document.querySelector('#p-features').value = featuresPage
+    const form = document.querySelector('#dlg form')
+    form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+    await tick()
+    await tick()
+    assert.equal(data.projects[0].featuresPage, featuresPage)
   })
 })
