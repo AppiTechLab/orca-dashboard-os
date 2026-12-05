@@ -56,7 +56,8 @@ export function renderProjectHeader(p: ProjectHeader, features: FeaturesResult |
 }
 
 function featureRow(f: Feature, h: PageHelpers): string {
-  const state = f.state ? `<span title="${h.esc(STATE_LABEL[f.state])}" aria-label="${h.esc(STATE_LABEL[f.state])}">${f.state}</span>` : '—'
+  const label = f.state ? STATE_LABEL[f.state] : undefined
+  const state = f.state && label ? `<span title="${h.esc(label)}" aria-label="${h.esc(label)}">${h.esc(f.state)}</span>` : '—'
   const name = f.url ? `<a href="${h.esc(f.url)}" data-act="wiki-open">${h.esc(f.name)}</a>` : h.esc(f.name)
   const issue = f.issueUrl ? `<a href="${h.esc(f.issueUrl)}" data-act="external-link">${h.esc(f.issueLabel || 'Issue')}</a>` : ''
   return `<tr${f.done ? ' class="done"' : ''}><td class="state">${state}</td><td class="name">${name}</td><td class="desc">${h.esc(f.description)}</td><td class="issue">${issue}</td></tr>`
@@ -75,8 +76,9 @@ export function renderFeatures(result: FeaturesResult | null, loading: boolean, 
   if (!result) return loading ? '<div class="skeleton"></div>' : ''
   if (!result.page) return '<div class="banner">No Features page linked. Add its wiki link in the project editor (Wiki Features page).</div>'
   const notices: string[] = []
+  const copy = result.stale ? `Showing the copy from ${h.esc(result.fetchedAt ? h.abs(result.fetchedAt) : 'earlier')}: ` : ''
   if (result.needsToken) {
-    notices.push(`<div class="banner">${h.esc(result.error)} <a href="${h.esc(result.page)}" data-act="wiki-open">Open the Features page</a></div>`)
+    notices.push(`<div class="banner">${copy}${h.esc(result.error)} <a href="${h.esc(result.page)}" data-act="wiki-open">Open the Features page</a></div>`)
   } else if (result.stale && result.error) {
     notices.push(`<div class="banner">Showing the copy from ${h.esc(result.fetchedAt ? h.abs(result.fetchedAt) : 'earlier')}: ${h.esc(result.error)}</div>`)
   } else if (result.error) {

@@ -101,3 +101,23 @@ test('loadFeatures without a token or page does not fetch', async () => {
   assert.deepEqual(noPage, { page: null, title: null, groups: [], fetchedAt: null, stale: false, error: null, needsToken: false })
   assert.equal(calls.length, 0)
 })
+
+test('a fresh fetch is returned even when the cache cannot be written', async () => {
+  const dir = temp()
+  fs.mkdirSync(path.join(dir, 'wiki-cache.json'))
+  const result = await loadFeatures(dir, project, { fetcher: fakeWiki().fetcher, env, now: () => 1000 })
+  assert.deepEqual([result.stale, result.error, result.groups.length], [false, null, 2])
+})
+
+test('a corrupted cache is cleaned before it is shown', async () => {
+  const dir = temp()
+  fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ proj_demo: { page, title: 7, fetchedAt: 'x', groups: [
+    { title: 'Bad', features: 'nope' },
+    { title: 'Ok', note: 3, features: [{ state: '<img src=x onerror=alert(1)>', name: 5, url: 'javascript:alert(1)', description: null, issueUrl: 'http://x', done: 'yes' }] },
+    'junk'
+  ] } }))
+  const result = await loadFeatures(dir, project, { fetcher: fakeWiki(401).fetcher, env })
+  assert.equal(result.stale, true)
+  assert.deepEqual(result.groups, [{ title: 'Ok', note: null, noteUrl: null, features: [{ state: null, name: '5', url: null, description: '', issueUrl: null, issueLabel: null, done: true }] }])
+  assert.deepEqual([result.title, result.fetchedAt], [null, null])
+})

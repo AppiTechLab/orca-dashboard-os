@@ -281,7 +281,8 @@ test('project page empty and error states', async () => {
     [{ ...featuresResult(), page: null, title: null, groups: [], fetchedAt: null }, 'No Features page linked'],
     [featuresResult({ stale: true, error: 'The wiki refused the token: check DASH_OUTLINE_TOKEN.' }), 'Showing the copy from'],
     [featuresResult({ groups: [] }), 'No feature lines found on Features'],
-    [featuresResult({ groups: [], fetchedAt: null, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }), 'DASH_OUTLINE_TOKEN']
+    [featuresResult({ groups: [], fetchedAt: null, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }), 'DASH_OUTLINE_TOKEN'],
+    [featuresResult({ stale: true, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }), 'Showing the copy from']
   ]
   for (const [features, text] of cases) {
     await withApp(d, async ({ document }: any) => {
