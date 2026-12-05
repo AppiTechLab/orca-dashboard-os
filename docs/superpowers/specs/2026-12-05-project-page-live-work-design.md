@@ -97,10 +97,10 @@ For a dashboard project, across all its linked repositories:
   feature's branch. With several, the most recently active.
 - **Feature without a branch on its line**: the workspace the page itself created for it (see
   *Start agent*), remembered in the dashboard data.
-- **Agent**: from `agents.list` for that workspace: `working`, `blocked`/`waiting` (shown as one
-  state, "Needs you"), `done`, or none. With several agents in a workspace, show the most urgent:
-  needs you, then working, then done. Sessions from the existing snapshot give the last session to
-  resume when no agent is live.
+- **Agent**: the workspace's status, which the worker's snapshot already reads with
+  `workspace.list { includeStatus: true }`: `working`, `permission` (shown as "Needs you"), `done`,
+  or none for `active`/`inactive`. Sessions from the same snapshot give the last session to resume
+  when no agent is live. (Found while planning: this needs no per-workspace `agents.list` call.)
 - **Merge request**: the merge request, in any linked GitLab project, whose source branch equals
   the feature's branch; the most recently updated when several. When the row has a workspace and
   its repository entry has a GitLab URL, only that repository is searched. Shows its number and state (open, draft, merged,
@@ -209,8 +209,8 @@ and writes the features they call for. The page starts that agent; it never writ
 
 ## Constraints
 
-- `workspace.create` and `agent.resume` need Orca host API 1.8 and per-workspace `agents.list`
-  needs 1.10, all newer than the plugin's current minimum (`>=1.4.259`). The builder checks which Orca version first ships them,
+- `workspace.create` and `agent.resume` need Orca host API 1.8, newer than the plugin's current
+  minimum (`>=1.4.259`). The builder checks which Orca version first ships them,
   raises the minimum in `orca-plugin.json`, and adds any capability they need; the README's access
   list is updated to match. Installed here: Orca 1.4.291.
 - Worker does all network and file access; UI payloads are plain JSON; store edits go through
