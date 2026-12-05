@@ -5,6 +5,7 @@ import path from 'node:path'
 import { assert, mockHost, mountWorker, test, afterEach } from 'orca/testing'
 import * as main from './worker'
 import * as store from '../lib/store.mjs'
+import { parseFeatures } from '../lib/outline.mjs'
 
 const orcaResults = {
   'project.list': { projects: [{ id: 'repo:1', name: 'client-portal', kind: 'git', hostId: 'local', path: '/code/client' }], truncated: false },
@@ -18,11 +19,19 @@ const orcaResults = {
     sessions: [{ sessionId: 's1', agent: 'claude', title: 'Fix login redirect', workspaceId: 'ws1', hostId: 'local', branch: 'main', createdAt: 1, updatedAt: 2000, messageCount: 4, totalTokens: 10, running: false }],
     truncated: false
   },
-  'agent.launch': { terminalId: 't1' }
+  'agent.launch': { terminalId: 't1' },
+  'workspace.create': { workspaceId: 'ws-new' },
+  'agent.resume': { terminalId: 't2', started: true }
 }
 
 const dirs: string[] = []
-afterEach(() => { main.deactivate(); for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }) })
+const outlineToken = process.env.DASH_OUTLINE_TOKEN
+afterEach(() => {
+  main.deactivate()
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true })
+  if (outlineToken === undefined) delete process.env.DASH_OUTLINE_TOKEN
+  else process.env.DASH_OUTLINE_TOKEN = outlineToken
+})
 function tempDir() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dash-test-'))
   dirs.push(dir)
@@ -451,4 +460,195 @@ test('dash.projectFeatures returns the parsed rows without the token', async () 
     else process.env.DASH_OUTLINE_TOKEN = originalToken
     await worker.deactivate()
   }
+})
+
+// Feature work: the wiki comes from a pre-written wiki-cache.json (no token), Orca from the mock host.
+const FEATURES_PAGE = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+const SCORE = 'https://wiki.appitech.hevs.ch/doc/score-logging-BBBBBBBBBB'
+const CI = 'name:ci pipeline'
+const R1 = 'https://gitlab.com/example/demo-app'
+const R2 = 'https://gitlab.com/example/demo-server'
+const orcaProject = (id: string, name: string, extra: Record<string, unknown> = {}) => ({ id, name, kind: 'git', hostId: 'local', path: '/code/' + name, ...extra })
+const orcaWorkspace = (id: string, projectId: string, branch: string, lastActivityAt: number, state = 'done') =>
+  ({ id, kind: 'worktree', name: id, projectId, path: '/code/' + id, branch, hostId: 'local', status: { state, unread: false, terminalCount: 1, lastActivityAt } })
+function featureResults(over: Record<string, unknown> = {}) {
+  return {
+    ...orcaResults,
+    'project.list': { projects: [orcaProject('repo:1', 'demo-app'), orcaProject('repo:2', 'demo-server', { hostId: 'ssh:box' })], truncated: false },
+    ...over
+  }
+}
+/** A project linked to repo:1 (and repo:2 with `second`) whose Features page is the fixture, read from the cache. */
+function featureProject(dir: string, { second = false } = {}) {
+  delete process.env.DASH_OUTLINE_TOKEN
+  const p = store.apply(dir, 'addProject', { name: 'Demo', orcaProjectId: 'repo:1', gitlabUrl: R1, featuresPage: FEATURES_PAGE }).result
+  if (second) store.apply(dir, 'updateProject', { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:2', gitlabUrl: R2 }] } })
+  const groups = parseFeatures(fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8'))
+  fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ [p.id]: { page: FEATURES_PAGE, title: 'Features', fetchedAt: 1, groups } }))
+  return p
+}
+const briefOf = (params: any) => JSON.parse(params.prompt.split('\n').at(-1))
+
+test('projectWork returns merge requests and names a failing repository', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir, { second: true })
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults() })
+  const worker = await mountWorker(main, { host })
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async (url: any) => String(url).includes('demo-server') ? new Response(null, { status: 503 }) : Response.json([
+    { iid: 4, title: 'Add CI', state: 'opened', draft: false, web_url: R1 + '/-/merge_requests/4', source_branch: 'feat/ci', updated_at: '2026-01-01T12:00:00Z' }
+  ])) as typeof fetch
+  try {
+    const r: any = await worker.request('dash.projectWork', { projectId: p.id })
+    assert.deepEqual(r.mergeRequests.map((m: any) => [m.iid, m.sourceBranch, m.repoUrl]), [[4, 'feat/ci', R1]])
+    assert.equal(r.errors.length, 1)
+    assert.ok(r.errors[0].startsWith(R2 + ': '), r.errors[0])
+  } finally {
+    globalThis.fetch = originalFetch
+    await worker.deactivate()
+  }
+})
+
+test('starting a feature with a workspace launches the agent there', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  const host = mockHost({ settings: { dataDir: dir, agent: 'claude' }, results: featureResults({
+    'workspace.list': { workspaces: [orcaWorkspace('ws-score', 'repo:1', 'feat/score', 3000)], truncated: false }
+  }) })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: SCORE })
+  assert.equal(r.started, true, r.message)
+  const launch: any = host.callsOf('agent.launch')[0]
+  assert.equal(launch.workspaceId, 'ws-score')
+  assert.equal(launch.agent, 'claude')
+  assert.ok(launch.prompt.includes(SCORE))
+  assert.equal(briefOf(launch).gitlabUrl, R1)
+  assert.equal(host.callsOf('workspace.create').length, 0)
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('starting a feature without a workspace creates one and remembers it', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  const host = mockHost({ settings: { dataDir: dir, agent: 'claude' }, results: featureResults() })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI })
+  assert.deepEqual(r, { started: true, workspaceId: 'ws-new' })
+  const create: any = host.callsOf('workspace.create')[0]
+  assert.equal(create.projectId, 'repo:1')
+  assert.equal(create.hostId, 'local')
+  assert.equal(create.name, 'feat/ci')
+  assert.equal(create.agent, 'claude')
+  assert.deepEqual(briefOf(create), {
+    project: 'Demo', feature: 'CI pipeline', featureUrl: null, featuresPage: FEATURES_PAGE, branch: 'feat/ci', gitlabUrl: R1, issueUrl: null
+  })
+  const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'dashboard.json'), 'utf8'))
+  assert.equal(onDisk.projects[0].featureWorkspaces[CI], 'ws-new')
+  assert.deepEqual(worker.refusals, [])
+  await worker.deactivate()
+})
+
+test('the chosen repository is used when several are linked', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir, { second: true })
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults() })
+  const worker = await mountWorker(main, { host })
+  const chosen: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI, orcaProjectId: 'repo:2' })
+  assert.equal(chosen.started, true, chosen.message)
+  const first: any = host.callsOf('workspace.create')[0]
+  assert.equal(first.projectId, 'repo:2')
+  assert.equal(first.hostId, 'ssh:box')
+  assert.equal(briefOf(first).gitlabUrl, R2)
+  const unlinked: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI, orcaProjectId: 'repo:9' })
+  assert.equal(unlinked.started, true, unlinked.message)
+  const second: any = host.callsOf('workspace.create')[1]
+  assert.equal(second.projectId, 'repo:1')
+  assert.equal(briefOf(second).gitlabUrl, R1)
+  await worker.deactivate()
+})
+
+test('a second start while the first is pending is refused, and a failed create saves nothing', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  // The create fails a moment after it is called, while the second start arrives.
+  const slowFailure = () => new Promise((_resolve, reject) => setTimeout(() => reject(new Error('Could not create the worktree')), 300))
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults({ 'workspace.create': slowFailure }) })
+  const worker = await mountWorker(main, { host })
+  const [r, again]: any[] = await Promise.all([
+    worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI }),
+    new Promise((resolve) => setTimeout(resolve, 100)).then(() => worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI }))
+  ])
+  assert.deepEqual(again, { started: false, message: 'This feature’s agent is already starting.' })
+  assert.deepEqual(r, { started: false, message: 'Could not create the worktree' })
+  assert.equal(host.callsOf('workspace.create').length, 1)
+  assert.deepEqual(store.read(dir).projects[0].featureWorkspaces ?? {}, {})
+  await worker.deactivate()
+})
+
+test('a feature whose agent is working is refused', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults({
+    'workspace.list': { workspaces: [orcaWorkspace('ws-score', 'repo:1', 'feat/score', 3000, 'working')], truncated: false }
+  }) })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: SCORE })
+  assert.deepEqual(r, { started: false, message: 'An agent is already working on this feature.' })
+  const gone: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: 'name:not on the page' })
+  assert.deepEqual(gone, { started: false, message: 'This feature is no longer on the Features page. Refresh the page.' })
+  const missing: any = await worker.request('dash.startFeatureAgent', { projectId: 'proj_missing', feature: CI })
+  assert.deepEqual(missing, { started: false, message: 'This project no longer exists.' })
+  assert.equal(host.callsOf('agent.launch').length + host.callsOf('workspace.create').length, 0)
+  await worker.deactivate()
+})
+
+test('resume uses the workspace\'s latest session', async () => {
+  const dir = tempDir()
+  const session = orcaResults['agent.listSessions'].sessions[0]
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'agent.listSessions': { sessions: [
+    { ...session, sessionId: 's-old', updatedAt: 1000 },
+    { ...session, sessionId: 's-new', agent: 'codex', updatedAt: 3000 },
+    { ...session, sessionId: 's-other', workspaceId: 'ws2', updatedAt: 9000 }
+  ], truncated: false } } })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws1' })
+  assert.deepEqual(r, { started: true })
+  assert.deepEqual(host.callsOf('agent.resume'), [{ workspaceId: 'ws1', agent: 'codex', sessionId: 's-new' }])
+  host.respond('agent.resume', { terminalId: 't3', started: false })
+  const running: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws1' })
+  assert.deepEqual(running, { started: false, message: 'That session is already running.' })
+  await worker.deactivate()
+})
+
+test('resume with no session says so', async () => {
+  const dir = tempDir()
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws-none' })
+  assert.deepEqual(r, { started: false, message: 'No earlier agent session in this workspace.' })
+  assert.equal(host.callsOf('agent.resume').length, 0)
+  await worker.deactivate()
+})
+
+test('planFeatures launches in the latest workspace of any linked repository', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir, { second: true })
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults({
+    'project.list': { projects: [orcaProject('repo:1', 'demo-app'), orcaProject('repo:2', 'demo-server'), orcaProject('repo:3', 'unrelated')], truncated: false },
+    'workspace.list': { workspaces: [orcaWorkspace('ws1', 'repo:1', 'main', 1000), orcaWorkspace('ws2', 'repo:2', 'main', 5000), orcaWorkspace('ws3', 'repo:3', 'main', 9000)], truncated: false }
+  }) })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.planFeatures', { projectId: p.id })
+  assert.deepEqual(r, { started: true })
+  const launch: any = host.callsOf('agent.launch')[0]
+  assert.equal(launch.workspaceId, 'ws2')
+  assert.deepEqual(briefOf(launch), {
+    project: 'Demo', meetingNotes: null, featuresPage: FEATURES_PAGE,
+    repos: [{ name: 'demo-app', gitlabUrl: R1 }, { name: 'demo-server', gitlabUrl: R2 }]
+  })
+  const unlinked = store.apply(dir, 'addProject', { name: 'Loose' }).result
+  const none: any = await worker.request('dash.planFeatures', { projectId: unlinked.id })
+  assert.deepEqual(none, { started: false, message: 'Link this project to an Orca project first.' })
+  await worker.deactivate()
 })

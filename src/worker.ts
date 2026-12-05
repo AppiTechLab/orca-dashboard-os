@@ -8,9 +8,12 @@ import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
 import { projectRepos } from '../lib/repos.mjs'
-import { syncGitlab } from '../lib/gitlab.mjs'
+import { fetchMergeRequests, syncGitlab } from '../lib/gitlab.mjs'
 import { openWikiInOrca } from '../lib/orca-browser.mjs'
 import { loadFeatures } from '../lib/outline.mjs'
+import { featuresPageFor } from '../lib/wiki.mjs'
+import { joinFeatures } from '../lib/features.mjs'
+import { featurePrompt, planPrompt, workspaceName } from '../lib/prompts.mjs'
 import type { OrcaSnapshot } from './protocol'
 
 const SNAPSHOT_TTL = 4000
@@ -191,6 +194,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         id: p.id,
         name: p.name,
         kind: p.kind,
+        hostId: p.hostId ?? null,
         path: p.path,
         hidden: p.hidden
       })),
@@ -221,9 +225,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     return json
   }
 
-  function latestWorkspace(snap: OrcaSnapshot, orcaProjectId: string) {
+  /** The most recently active workspace among one or several Orca projects. */
+  function latestWorkspace(snap: OrcaSnapshot, orcaProjectIds: string | string[]) {
+    const ids = new Set(Array.isArray(orcaProjectIds) ? orcaProjectIds : [orcaProjectIds])
     return snap.workspaces
-      .filter((w) => w.projectId === orcaProjectId)
+      .filter((w) => w.projectId && ids.has(w.projectId))
       .sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0]
   }
 
@@ -406,6 +412,130 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       void changed()
       return { started: true }
+    } finally { launches.delete(key) }
+  })
+
+  orca.panels.handle('dash.projectWork', async ({ projectId }) => {
+    await ready
+    const project = store.read(dir).projects.find((p: any) => p.id === projectId)
+    if (!project) return { mergeRequests: [], errors: ['This project no longer exists.'] }
+    const urls = [...new Set(projectRepos(project).map((r) => r.gitlabUrl).filter((url): url is string => Boolean(url)))]
+    const results = await Promise.all(urls.map((url) => fetchMergeRequests(url).then(
+      (mergeRequests) => ({ mergeRequests, error: null }),
+      (error) => ({ mergeRequests: [], error: `${url}: ${(error as Error).message}` })
+    )))
+    return {
+      mergeRequests: results.flatMap((r) => r.mergeRequests),
+      errors: results.map((r) => r.error).filter((e): e is string => Boolean(e))
+    }
+  })
+
+  /** Starts an agent with `start`, answering any failure (host or otherwise) as a message. */
+  async function attempt<T extends { started: boolean }>(start: () => Promise<T>): Promise<T | { started: false; message: string }> {
+    try {
+      return await start()
+    } catch (error) {
+      return { started: false, message: (error as Error).message }
+    }
+  }
+
+  orca.panels.handle('dash.startFeatureAgent', async ({ projectId, feature, orcaProjectId }) => {
+    await ready
+    const root = dir!
+    const project = store.read(root).projects.find((p: any) => p.id === projectId)
+    if (!project) return { started: false, message: 'This project no longer exists.' }
+    const key = `feature:${projectId}:${feature}`
+    if (launches.has(key)) return { started: false, message: 'This feature’s agent is already starting.' }
+    launches.add(key)
+    try {
+      return await attempt(async () => {
+        const [{ groups }, snap] = await Promise.all([loadFeatures(root, project), orcaSnapshot(true)])
+        const rows = joinFeatures({ project, groups, orca: snap, mergeRequests: [], tasks: store.read(root).tasks })
+        const row = rows.flatMap((g) => g.rows).find((r) => r.kind === 'feature' && r.key === feature)
+        if (!row) return { started: false, message: 'This feature is no longer on the Features page. Refresh the page.' }
+        if (row.agent === 'working' || row.agent === 'needs-you') return { started: false, message: 'An agent is already working on this feature.' }
+        const repos = projectRepos(project)
+        const prompt = (target: string | null) => featurePrompt({
+          project: project.name,
+          feature: row.name,
+          featureUrl: row.url,
+          featuresPage: featuresPageFor(project),
+          branch: row.branch,
+          gitlabUrl: repos.find((r) => r.orcaProjectId === target)?.gitlabUrl ?? null,
+          issueUrl: row.issue?.url ?? null
+        })
+        if (row.workspace) {
+          const agent = await agentName()
+          await call('agent.launch', { workspaceId: row.workspace.id, agent, prompt: prompt(row.workspace.orcaProjectId) })
+          return { started: true }
+        }
+        const target = orcaProjectId && row.startIn.some((c) => c.orcaProjectId === orcaProjectId) ? orcaProjectId : row.suggested
+        if (!target) return { started: false, message: 'Link this project to an Orca project first.' }
+        const orcaProject = snap.projects.find((p) => p.id === target)
+        if (orcaProject?.kind !== 'git') {
+          // A folder project has no branches: work in its latest workspace instead of a new worktree.
+          const ws = latestWorkspace(snap, target)
+          if (!ws) return { started: false, message: 'No Orca workspace for this project yet.' }
+          await call('agent.launch', { workspaceId: ws.id, agent: await agentName(), prompt: prompt(target) })
+          return { started: true }
+        }
+        const agent = await agentName()
+        const { workspaceId } = await call('workspace.create', {
+          projectId: target,
+          ...(orcaProject.hostId ? { hostId: orcaProject.hostId } : {}),
+          name: workspaceName(row),
+          agent,
+          prompt: prompt(target)
+        })
+        try {
+          store.apply(root, 'setFeatureWorkspace', { project: project.id, feature, workspaceId })
+        } catch (error) {
+          report(error)
+          return { started: true, workspaceId, message: `Agent started, but the dashboard could not remember its workspace: ${(error as Error).message}` }
+        }
+        void changed()
+        return { started: true, workspaceId }
+      })
+    } finally { launches.delete(key) }
+  })
+
+  orca.panels.handle('dash.resumeAgent', async ({ workspaceId }) => {
+    const snap = await orcaSnapshot(true)
+    const session = snap.sessions
+      .filter((s) => s.workspaceId === workspaceId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]
+    if (!session) return { started: false, message: 'No earlier agent session in this workspace.' }
+    return attempt(async () => {
+      // Orca names the agents it can resume; it refuses any other with a message we pass on.
+      const result = await call('agent.resume', { workspaceId, agent: session.agent, sessionId: session.sessionId })
+      return result?.started ? { started: true } : { started: false, message: 'That session is already running.' }
+    })
+  })
+
+  orca.panels.handle('dash.planFeatures', async ({ projectId }) => {
+    await ready
+    const project = store.read(dir).projects.find((p: any) => p.id === projectId)
+    if (!project) return { started: false, message: 'This project no longer exists.' }
+    const key = `plan:${projectId}`
+    if (launches.has(key)) return { started: false, message: 'The planning agent is already starting.' }
+    launches.add(key)
+    try {
+      return await attempt(async () => {
+        const repos = projectRepos(project)
+        const linked = repos.map((r) => r.orcaProjectId).filter((id): id is string => Boolean(id))
+        if (!linked.length) return { started: false, message: 'Link this project to an Orca project first.' }
+        const snap = await orcaSnapshot(true)
+        const ws = latestWorkspace(snap, linked)
+        if (!ws) return { started: false, message: 'No Orca workspace for this project yet.' }
+        const prompt = planPrompt({
+          project: project.name,
+          meetingNotes: project.meetingNotes ?? null,
+          featuresPage: featuresPageFor(project),
+          repos: repos.map((r) => ({ name: snap.projects.find((p) => p.id === r.orcaProjectId)?.name ?? null, gitlabUrl: r.gitlabUrl }))
+        })
+        await call('agent.launch', { workspaceId: ws.id, agent: await agentName(), prompt })
+        return { started: true }
+      })
     } finally { launches.delete(key) }
   })
 

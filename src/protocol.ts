@@ -1,12 +1,13 @@
 // The UI <-> worker contract, declared once: ui/*.ts and src/worker.ts both read it.
 import type { FeaturesResult } from '../lib/outline.mjs'
+import type { MergeRequest } from '../lib/gitlab.mjs'
 
-export type { FeaturesResult }
+export type { FeaturesResult, MergeRequest }
 
 export type View = 'panel' | 'full' | 'project'
 
 export interface OrcaSnapshot {
-  projects: { id: string; name: string; kind: string; path: string; hidden?: boolean }[]
+  projects: { id: string; name: string; kind: string; hostId?: string | null; path: string; hidden?: boolean }[]
   workspaces: {
     id: string
     name: string
@@ -51,6 +52,14 @@ declare module 'orca' {
     'dash.installCli': { input: {}; output: { installed: boolean; message: string } }
     /** Starts an agent on a task in that project's most recent workspace. */
     'dash.sendToAgent': { input: { taskId: string }; output: { started: boolean; message?: string } }
+    /** Merge requests of every GitLab repository the project links, read live; a failing repository is named in `errors`. */
+    'dash.projectWork': { input: { projectId: string }; output: { mergeRequests: MergeRequest[]; errors: string[] } }
+    /** Starts an agent on a Features page row (`feature` is its `featureKey`): in its workspace, or in a new one. */
+    'dash.startFeatureAgent': { input: { projectId: string; feature: string; orcaProjectId?: string }; output: { started: boolean; message?: string; workspaceId?: string } }
+    /** Resumes the latest agent session of a workspace. */
+    'dash.resumeAgent': { input: { workspaceId: string }; output: { started: boolean; message?: string } }
+    /** Starts an agent that proposes Features page changes from the project's meeting notes. */
+    'dash.planFeatures': { input: { projectId: string }; output: { started: boolean; message?: string } }
   }
   interface PluginPanelEvents {
     /** The data file changed (from the UI, the CLI, a bot or an agent). */
