@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
 import { syncGitlab } from '../lib/gitlab.mjs'
+import { openWikiInOrca } from '../lib/orca-browser.mjs'
 import type { OrcaSnapshot } from './protocol'
 
 const SNAPSHOT_TTL = 4000
@@ -301,6 +302,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     const result = await pullProject(dir!, projectId)
     await changed()
     return result
+  })
+
+  /** Folder of the workspace on screen, or null when none is focused. */
+  async function focusedWorkspacePath(): Promise<string | null> {
+    const context = await call('workspace.readContext', {})
+    if (!context?.workspaceId) return null
+    const { workspaces = [] } = (await call('workspace.list', {})) ?? {}
+    return workspaces.find((w: any) => w.id === context.workspaceId)?.path ?? null
+  }
+
+  orca.panels.handle('dash.openWiki', async ({ url }) => {
+    try {
+      const result = await openWikiInOrca(url, await focusedWorkspacePath())
+      console.info(`dash.openWiki: ${result.reused ? 'reused the wiki tab' : 'opened a wiki tab'}`)
+      return result
+    } catch (error) {
+      console.warn(`dash.openWiki failed: ${(error as Error).message}`)
+      return { opened: false, message: (error as Error).message }
+    }
   })
 
   orca.panels.handle('dash.openWorkspace', async ({ orcaProjectId, workspaceId }) => {

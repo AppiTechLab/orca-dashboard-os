@@ -5,6 +5,7 @@ import '../src/protocol'
 import type { OrcaSnapshot, View } from '../src/protocol'
 import { icon } from './icons'
 import { css } from './styles'
+import { projectWikiPages, wikiPageUrl, wikiSearchUrl } from '../lib/wiki.mjs'
 
 type Data = any
 type WidgetId = 'focus' | 'recent' | 'projects' | 'outstanding' | 'inbox'
@@ -428,6 +429,7 @@ function renderProjects(i: number, total: number): string {
         <div class="card-foot">
           <span title="${esc(at ? abs(at) : '')}">${at ? `Touched ${rel(at)}` : ''}</span>
           <span class="w-actions">
+            <button class="btn sm ghost" data-act="project-wiki" data-id="${esc(p.id)}" data-key="wiki-${esc(p.id)}" aria-label="Wiki pages for ${esc(p.name)}">Wiki pages</button>
             <button class="icon-btn" data-act="project-filter" data-id="${esc(p.id)}" data-key="pf-${esc(p.id)}" aria-pressed="${state.projectFilter === p.id}" aria-label="Show ${esc(p.name)} tasks" title="Show its tasks">${icon('flag')}</button>
             <button class="icon-btn" data-act="task-new" data-id="${esc(p.id)}" data-key="pn-${esc(p.id)}" aria-label="Add a task to ${esc(p.name)}" title="Add task">${icon('plus')}</button>
             ${linked ? `<button class="icon-btn" data-act="project-open" data-id="${esc(p.orcaProjectId)}" data-key="po-${esc(p.id)}" aria-label="Open ${esc(p.name)} in Orca" title="Open in Orca">${icon('open')}</button>` : ''}
@@ -655,6 +657,21 @@ function editTask(id: string | null, presetProject?: string) {
   )
 }
 
+function showProjectWiki(id: string) {
+  const p = project(id)
+  if (!p) return
+  const pages = projectWikiPages(p.wikiPages, state.data.tasks.filter((t: any) => t.projectId === id))
+  openDialog(
+    `<h2>${esc(p.name)} wiki pages</h2>
+     ${pages.length ? `<ul class="wiki-pages">${pages.map(({ url, title }) =>
+       `<li><a href="${esc(url)}" data-act="wiki-open">${esc(title)}</a></li>`).join('')}</ul>` :
+       '<p>No pages linked yet. Paste a wiki page URL in the project editor to pin it here.</p>'}
+     <a href="${esc(wikiSearchUrl(p.name))}" data-act="wiki-search" data-id="${esc(p.id)}">Search the wiki for ${esc(p.name)}</a>
+     <div class="dialog-foot"><button class="btn" value="cancel">Close</button></div>`,
+    async () => {}
+  )
+}
+
 function editProject(id: string | null, preset: any = {}) {
   const p = id ? project(id) : { name: '', space: space() === 'all' ? null : space(), status: 'active', phase: '', next: '', goal: '', orcaProjectId: null, ...preset }
   if (!p) return
@@ -672,6 +689,7 @@ function editProject(id: string | null, preset: any = {}) {
      <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId">${orcaOpts}</select></div>
      <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
      <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues every 15 minutes while Orca is running</label>
+     <div class="field"><label for="p-wiki">Pinned Appitech wiki pages (one URL per line)</label><textarea id="p-wiki" name="wikiPages" rows="3">${esc(Array.isArray(p.wikiPages) ? p.wikiPages.join('\n') : '')}</textarea></div>
      ${foot(id ? 'Delete project' : undefined)}`,
     async (f, action) => {
       if (action === 'delete') {
@@ -688,7 +706,8 @@ function editProject(id: string | null, preset: any = {}) {
         goal: String(f.get('goal') || ''),
         orcaProjectId: String(f.get('orcaProjectId') || '') || null,
         gitlabUrl: String(f.get('gitlabUrl') || '').trim() || null,
-        gitlabAutoSync: f.get('gitlabAutoSync') === 'on'
+        gitlabAutoSync: f.get('gitlabAutoSync') === 'on',
+        wikiPages: String(f.get('wikiPages') || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       }
       if (id) await op('updateProject', { id, patch }, 'Saved')
       else await op('addProject', patch, 'Project added')
@@ -800,6 +819,19 @@ async function onAction(el: HTMLElement) {
       return editProject(null)
     case 'project-edit':
       return editProject(id)
+    case 'project-wiki':
+      return showProjectWiki(id)
+    case 'wiki-search':
+    case 'wiki-open': {
+      const url = act === 'wiki-search' ? wikiSearchUrl(project(id).name) : wikiPageUrl(el.getAttribute('href'))
+      if (!url) return
+      // Orca's own browser first; the system browser only if Orca cannot show it.
+      const r = await request('dash.openWiki', { url })
+      if (r.opened) return
+      toast(`${r.message || 'Orca could not open the page.'} Opening it in your browser instead.`)
+      await orca.host.call('shell.openExternal', { url })
+      return
+    }
     case 'gitlab-sync': {
       if (syncingProjects.has(id)) return
       syncingProjects.add(id)

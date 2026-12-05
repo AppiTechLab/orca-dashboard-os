@@ -25,7 +25,7 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>) {
   const globals: Record<string, any> = {
     window: win, document: win.document, CSS: win.CSS, FormData: win.FormData,
     AbortController: win.AbortController, matchMedia: win.matchMedia.bind(win),
-    orca: { plugin: {
+    orca: { host: { call: async (name: string, input: any) => { requests.push({ name, input }); return { opened: true } } }, plugin: {
       on: () => ({ dispose() {} }),
       request: async (name: string, input: any) => {
         assertJson(input)
@@ -56,6 +56,29 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>) {
 
 test('toJson strips optional undefined fields before crossing the Orca bridge', () => {
   assert.deepEqual(toJson({ projectId: undefined, patch: { due: null, focus: false, title: 'x', absent: undefined } }), { patch: { due: null, focus: false, title: 'x' } })
+})
+
+test('project wiki shows pinned and referenced pages once, opens links and scopes searches', async () => {
+  const d = store.emptyData()
+  const page = 'https://wiki.appitech.hevs.ch/doc/test-page-Ab123Cd456'
+  const second = 'https://wiki.appitech.hevs.ch/doc/second-page-ZX123ab456'
+  const p = store.ops.addProject(d, { name: 'XR & Lab', wikiPages: [page] })
+  const t = store.ops.addTask(d, { title: 'Docs', projectId: p.id, notes: page })
+  t.gitlab = { description: `Read [the second page](${second}).` }
+  store.ops.addTask(d, { title: 'Elsewhere', notes: 'https://wiki.appitech.hevs.ch/doc/unrelated-1234567890' })
+  assert.throws(() => store.ops.updateProject(d, { id: p.id, patch: { wikiPages: ['https://wiki.appitech.hevs.ch.fake.org/doc/x'] } }), /wiki/)
+  await withApp(d, async ({ document, requests }: any) => {
+    document.querySelector('[data-act=project-wiki]').click()
+    const links = [...document.querySelectorAll('[data-act=wiki-open]')] as any[]
+    assert.deepEqual(links.map((a) => a.textContent), ['Test page', 'Second page'])
+    links[1].click()
+    document.querySelector('[data-act=wiki-search]').click()
+    await tick()
+    const calls = requests.filter((r: any) => r.name === 'dash.openWiki')
+    assert.equal(calls[0].input.url, second)
+    assert.equal(new URL(calls[1].input.url).searchParams.get('q'), 'XR & Lab')
+    assert.equal(requests.filter((r: any) => r.name === 'shell.openExternal').length, 0, 'opened in Orca, not the system browser')
+  })
 })
 
 test('capture ideas, tasks, logs and quick tasks with no project send valid JSON', async () => {

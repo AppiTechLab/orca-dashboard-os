@@ -84,6 +84,15 @@ dash update-project "Client portal" --gitlab https://gitlab.com/my-group/client-
 dash sync-gitlab --project "Client portal"
 ```
 
+### Appitech wiki pages
+
+Select **Wiki pages** on a project card to see pages pinned in the project editor and pages
+referenced in that project's task notes or synced GitLab issue descriptions. The search link
+opens the Appitech wiki with the project name already filled in. Links open in Orca's browser,
+in a split beside the workspace on screen, and reuse that wiki tab on later clicks. If Orca cannot
+show the page (no workspace open, or the `orca` command is unavailable), it opens in your usual
+browser instead.
+
 ## Where it shows up
 
 | Surface | How to get there |

@@ -234,6 +234,12 @@ body.full .focus-list .t { font-size: 15px; }
 .bar.home > i { background: var(--home); }
 @keyframes grow { from { transform: scaleX(0); } }
 .card .next { font-size: 12.5px; overflow-wrap: anywhere; }
+.wiki-pages { padding-inline-start: 1.3em; }
+.wiki-pages li { margin-block: .4em; overflow-wrap: anywhere; }
+/* --accent is a background tone; links take the text colour with a space-tinted underline so
+   they read in light and dark themes alike. */
+#dlg a { color: var(--fg); font-weight: 500; text-decoration: underline; text-decoration-color: var(--work); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+#dlg a:hover, #dlg a:focus-visible { color: var(--work); }
 .card .next b { font-weight: 600; color: var(--muted-fg); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-right: 4px; }
 .card-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); color: var(--muted-fg); font-size: 12px; }
 .space-tag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: var(--muted-fg); border: 0; background: none; padding: 2px 0; cursor: pointer; white-space: nowrap; }
