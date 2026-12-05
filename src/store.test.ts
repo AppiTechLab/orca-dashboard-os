@@ -289,3 +289,10 @@ test('addProject keeps additional repositories and refuses an Orca project linke
   assert.throws(() => store.ops.addProject(d, { name: 'Third', repos: [{ orcaProjectId: 'repo:1' }] }), /already linked to "First"/)
   assert.equal(d.projects.length, 2)
 })
+
+test('addProject allows auto-sync when only an additional repository has a GitLab URL', () => {
+  const d = store.emptyData()
+  const a = store.ops.addProject(d, { name: 'A', gitlabAutoSync: true, repos: [{ gitlabUrl: 'https://gitlab.com/example/api' }] })
+  assert.equal(a.gitlabAutoSync, true)
+  assert.equal(store.ops.addProject(d, { name: 'B', gitlabAutoSync: true }).gitlabAutoSync, false)
+})

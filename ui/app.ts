@@ -834,10 +834,13 @@ function editProject(id: string | null, preset: any = {}) {
   // Orca projects linked to another dashboard project are not offered; this project's own stay.
   const taken = new Set(state.data.projects.filter((x: any) => x.id !== id).flatMap((x: any) => [...linkedOrcaIds(x)]))
   const free = state.orca.projects.filter((o) => !taken.has(o.id))
-  const orcaSelect = (selected: string | null) => opt('', 'Not linked', selected || '') + free.map((o) => opt(o.id, o.name, selected)).join('')
+  // A stored id Orca no longer offers stays selectable, so saving without changes keeps it.
+  const orcaSelect = (selected: string | null) =>
+    opt('', 'Not linked', selected || '') + free.map((o) => opt(o.id, o.name, selected)).join('') +
+    (selected && !free.some((o) => o.id === selected) ? opt(selected, `${selected} (not found in Orca)`, selected) : '')
   const orcaOpts = orcaSelect(p.orcaProjectId)
   const repoRow = (r: { orcaProjectId?: string | null; gitlabUrl?: string | null }) =>
-    `<div class="repo-row"><select name="repoOrca" aria-label="Orca project">${orcaSelect(r.orcaProjectId ?? null)}</select>
+    `<div class="repo-row"><select name="repoOrca" aria-label="Orca project" data-value="${esc(r.orcaProjectId ?? '')}">${orcaSelect(r.orcaProjectId ?? null)}</select>
        <input type="url" name="repoGitlab" aria-label="GitLab project URL" value="${esc(r.gitlabUrl)}" placeholder="https://gitlab.com/group/project">
        <button type="button" class="btn sm ghost" data-repo-remove>Remove</button></div>`
   openDialog(
@@ -850,7 +853,7 @@ function editProject(id: string | null, preset: any = {}) {
      <div class="field"><label for="p-phase">Where we are (phase)</label><input id="p-phase" name="phase" value="${esc(p.phase)}" placeholder="e.g. Discovery, Build, Beta, Launch"></div>
      <div class="field"><label for="p-next">Next milestone</label><input id="p-next" name="next" value="${esc(p.next)}" placeholder="Leave blank to show the top open task"></div>
      <div class="field"><label for="p-goal">Goal</label><textarea id="p-goal" name="goal">${esc(p.goal)}</textarea></div>
-     <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId">${orcaOpts}</select></div>
+     <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId" data-value="${esc(p.orcaProjectId ?? '')}">${orcaOpts}</select></div>
      <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
      <fieldset class="repos"><legend>More repositories</legend>
        <div id="repo-rows">${(Array.isArray(p.repos) ? p.repos : []).map(repoRow).join('')}</div>
@@ -888,6 +891,8 @@ function editProject(id: string | null, preset: any = {}) {
     }
   )
   const form = $('#dlg form')
+  // Set each select from its stored id, so the choice does not depend on how the markup was parsed.
+  for (const select of form.querySelectorAll<HTMLSelectElement>('select[data-value]')) select.value = select.dataset.value!
   form.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
     if (target.closest('[data-repo-add]')) {

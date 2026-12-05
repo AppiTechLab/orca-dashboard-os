@@ -747,3 +747,18 @@ test('a partly failed sync says which repository failed', async () => {
     assert.deepEqual(requests.filter((r: any) => r.name === 'dash.syncGitlab').map((r: any) => r.input), [{ projectId: p.id }])
   }, { respond: (name) => name === 'dash.syncGitlab' ? { added: 1, updated: 0, failed: [{ url: GL_API, message: `${GL_API}: GitLab returned HTTP 404` }] } : undefined })
 })
+
+test('saving the editor untouched keeps stored repositories, even when Orca does not list them', async () => {
+  for (const orca of [snapshot([], [], twoOrcaProjects), snapshot([], [], [])]) {
+    const { d } = demoProject()
+    const repos = [{ orcaProjectId: 'repo:2', gitlabUrl: GL_API }, { orcaProjectId: 'repo:9', gitlabUrl: null }]
+    store.ops.updateProject(d, { id: d.projects[0].id, patch: { repos } })
+    await withApp(d, async ({ document, win, requests }: any) => {
+      document.querySelector('[data-act=project-edit]').click()
+      await sendEditor(document, win)
+      const patch = updates(requests)[0]
+      assert.deepEqual(patch.repos, repos)
+      assert.equal(patch.orcaProjectId, 'repo:1')
+    }, { orca })
+  }
+})
