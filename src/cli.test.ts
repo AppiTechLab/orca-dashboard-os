@@ -60,3 +60,12 @@ test('CLI works when invoked via an external symlink and preserves shell metacha
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).title, text)
 })
+
+test('CLI links and clears a project Features page', () => {
+  const dir = temp()
+  json(dir, 'project', 'Portal')
+  const page = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+  assert.equal(json(dir, 'update-project', 'Portal', '--features', page).featuresPage, page)
+  assert.equal(json(dir, 'update-project', 'Portal', '--features', '').featuresPage, null)
+  assert.match(run(dir, 'update-project', 'Portal', '--features', 'https://example.org/doc/x').stderr, /document/)
+})

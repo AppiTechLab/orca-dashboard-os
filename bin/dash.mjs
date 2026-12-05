@@ -26,7 +26,7 @@ Update
   dash archive <ideaId>
   dash project "name" [--space s] [--phase ph] [--goal g] [--next n] [--gitlab <project-url>]
   dash update-project <name|id> [--phase ph] [--next n] [--status active|paused|done] [--space s] [--orca <orcaProjectId>]
-                                [--gitlab <project-url>]
+                                [--gitlab <project-url>] [--features <wiki-doc-url>]
 
 Identity
   --by <who>   Who is writing: "me" (default, or $DASH_BY), "bot:<Bot name>", "agent:claude"...
@@ -39,7 +39,7 @@ function parse(argv) {
   const pos = []
   const flags = {}
   const booleans = new Set(['json', 'all', 'focus', 'off', 'help'])
-  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'limit'])
+  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'features', 'limit'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { pos.push(...argv.slice(i + 1)); break }
@@ -199,7 +199,7 @@ async function main() {
       return out(i, 'Archived.')
     }
     case 'project': {
-      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab })
+      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab, featuresPage: flags.features })
       return out(p, `Project added {${short(p.id)}}`)
     }
     case 'update-project': {
@@ -207,6 +207,7 @@ async function main() {
       for (const k of ['name', 'phase', 'goal', 'next', 'status', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
       if (flags.orca !== undefined) patch.orcaProjectId = flags.orca === true ? null : flags.orca
       if (flags.gitlab !== undefined) patch.gitlabUrl = flags.gitlab
+      if (flags.features !== undefined) patch.featuresPage = flags.features
       const p = op('updateProject', { id: rest[0], patch })
       return out(p, `Updated ${p.name}`)
     }

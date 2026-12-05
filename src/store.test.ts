@@ -157,3 +157,35 @@ test('symlink locks are refused without touching the target', () => {
   assert.throws(() => store.apply(dir, 'addTask', { title: 'x' }), /symlink/)
   assert.equal(fs.readFileSync(target, 'utf8'), 'keep')
 })
+
+test('featuresPage accepts only wiki document URLs and clears with empty', () => {
+  const d = store.emptyData()
+  const page = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+  const p = store.ops.addProject(d, { name: 'A', featuresPage: page })
+  assert.equal(p.featuresPage, page)
+  assert.throws(() => store.ops.updateProject(d, { id: p.id, patch: { featuresPage: 'https://wiki.appitech.hevs.ch/collection/x-1234567890' } }), /document/)
+  assert.throws(() => store.ops.updateProject(d, { id: p.id, patch: { featuresPage: 'https://evil.example/doc/features-ER1YNUgpcm' } }), /document/)
+  assert.equal(store.ops.updateProject(d, { id: p.id, patch: { featuresPage: '' } }).featuresPage, null)
+  assert.equal(store.ops.addProject(d, { name: 'B' }).featuresPage, null)
+  const legacy = store.normalize({ ...store.emptyData(), projects: [{ id: 'proj_legacy', name: 'Old' }] })
+  assert.equal(legacy.projects[0].featuresPage, null)
+})
+
+test('project launchers are per project, safe and stable', () => {
+  const dir = temp()
+  const a = { id: 'prj_aaaaaa111111', name: 'XR & Lab: v2/beta' }
+  const b = { id: 'prj_bbbbbb222222', name: 'xr lab v2 beta' }
+  const pa = store.ensureProjectLauncher(dir, a)
+  const pb = store.ensureProjectLauncher(dir, b)
+  assert.notEqual(pa, pb)
+  for (const [p, project] of [[pa, a], [pb, b]] as const) {
+    assert.match(path.basename(p), /^[a-z0-9-]+\.orcadash$/)
+    assert.equal(path.dirname(p), path.join(store.resolveDir(dir), 'projects'))
+    assert.equal(store.projectIdFromLauncher(fs.readFileSync(p, 'utf8')), project.id)
+  }
+  const before = fs.statSync(pa).mtimeMs
+  assert.equal(store.ensureProjectLauncher(dir, a), pa)
+  assert.equal(fs.statSync(pa).mtimeMs, before)
+  assert.equal(store.ensureProjectLauncher(dir, { id: 'prj_cccccc333333', name: '!!!' }).endsWith(`${path.sep}project-333333.orcadash`), true)
+  assert.equal(store.projectIdFromLauncher('Dashboard OS launcher.\n'), null)
+})
