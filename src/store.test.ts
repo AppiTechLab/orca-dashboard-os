@@ -240,6 +240,17 @@ test('setFeatureWorkspace sets and clears one entry', () => {
   assert.throws(() => store.ops.setFeatureWorkspace(d, { project: 'nope', feature: WIKI_DOC, workspaceId: 'ws9' }), /No project/)
 })
 
+test('a primary Orca project cannot already be an additional repository', () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'A' })
+  const q = store.ops.addProject(d, { name: 'B' })
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:5' }] } })
+  assert.throws(() => store.ops.addProject(d, { name: 'C', orcaProjectId: 'repo:5' }), /already linked to "A"/)
+  assert.throws(() => store.ops.updateProject(d, { id: q.id, patch: { orcaProjectId: 'repo:5' } }), /already linked to "A"/)
+  assert.throws(() => store.ops.updateProject(d, { id: p.id, patch: { orcaProjectId: 'repo:5' } }), /already linked to "A"/)
+  assert.equal(store.ops.updateProject(d, { id: q.id, patch: { orcaProjectId: 'repo:6' } }).orcaProjectId, 'repo:6')
+})
+
 test('gitlabAutoSync stays on while any linked repository has a GitLab URL', () => {
   const d = store.emptyData()
   const p = store.ops.addProject(d, { name: 'A' })
