@@ -315,17 +315,33 @@ table.features caption { text-align: left; padding-bottom: var(--s2); font-weigh
 table.features .group-note { font-weight: 400; color: var(--muted-fg); font-size: 12.5px; margin-left: var(--s2); }
 table.features th { text-align: left; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted-fg); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
 table.features td { padding: 8px; vertical-align: top; border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); overflow-wrap: anywhere; }
-table.features td.state { width: 2.5em; font-size: 15px; }
-table.features td.name { width: 28%; font-weight: 550; }
-table.features td.issue { width: 4.5em; white-space: nowrap; }
+table.features td.name { width: 26%; font-weight: 550; }
+table.features td.mr, table.features td.issue, table.features td.agent { white-space: nowrap; }
+table.features td.actions { text-align: right; white-space: nowrap; }
+table.features td.actions .btn + .btn { margin-left: var(--s1); }
+table.features td.work code { font-family: var(--mono); font-size: 12px; background: var(--muted); padding: 1px 5px; border-radius: 4px; }
+table.features .sub { color: var(--muted-fg); font-size: 12px; }
+table.features td.agent.working { color: var(--home); font-weight: 600; }
 table.features tr.done td { color: var(--muted-fg); }
 table.features tr.done td.name { text-decoration: line-through; text-decoration-color: var(--muted-fg); }
+table.features tr.needs-you td { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+table.features tr.needs-you td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+table.features tr.needs-you td.agent { color: var(--warn); font-weight: 650; }
+.wiki-behind { display: inline-block; margin-left: var(--s1); padding: 0 6px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 18px; color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); cursor: help; text-decoration: none; }
+.project-head .live.needs-you { color: var(--warn); }
+fieldset.choices { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+fieldset.choices legend { padding: 0; margin-bottom: var(--s2); color: var(--muted-fg); font-size: 12px; font-weight: 600; }
+fieldset.choices label { display: flex; align-items: center; gap: var(--s2); }
 @media (max-width: 640px) {
   body.project .shell { padding: var(--s4); }
   table.features thead { display: none; }
-  table.features tr { display: grid; grid-template-columns: 2.5em 1fr auto; padding: 6px 0; border-bottom: 1px solid var(--border); }
-  table.features td { border: 0; padding: 2px 4px; width: auto !important; }
-  table.features td.desc { grid-column: 2 / -1; color: var(--muted-fg); }
+  /* Rows become wrapped lines: the feature name, then its work, then the rest; nothing scrolls sideways. */
+  table.features tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); padding: 8px 4px; border-bottom: 1px solid var(--border); }
+  table.features td { border: 0; padding: 0; width: auto !important; white-space: normal; background: none !important; }
+  table.features td.name, table.features td.work { flex: 1 0 100%; }
+  table.features td.actions { flex: 1 0 100%; text-align: left; }
+  table.features tr.needs-you { background: color-mix(in srgb, var(--warn) 9%, transparent); box-shadow: inset 3px 0 0 var(--warn); }
+  table.features tr.needs-you td:first-child { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

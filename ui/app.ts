@@ -7,7 +7,11 @@ import { icon } from './icons'
 import { css } from './styles'
 import { featuresPageFor, projectWikiPages, wikiPageUrl, wikiSearchUrl } from '../lib/wiki.mjs'
 import type { FeaturesResult } from '../lib/outline.mjs'
-import { renderFeatures, renderProjectHeader } from './project'
+import type { MergeRequest } from '../lib/gitlab.mjs'
+import { joinFeatures } from '../lib/features.mjs'
+import type { AgentState, Row, RowGroup } from '../lib/features.mjs'
+import { projectRepos } from '../lib/repos.mjs'
+import { renderProjectHeader, renderWork } from './project'
 
 type Data = any
 type WidgetId = 'focus' | 'recent' | 'projects' | 'outstanding' | 'inbox'
@@ -34,11 +38,14 @@ const state = {
   kind: 'idea' as 'idea' | 'task' | 'log',
   error: '' as string,
   pendingRender: false,
-  /** Project page only: which project, and its features as last fetched. */
+  /** Project page only: which project, its features and merge requests as last fetched. */
   projectId: null as string | null,
   features: null as FeaturesResult | null,
+  work: null as { mergeRequests: MergeRequest[]; errors: string[] } | null,
   featuresLoading: false
 }
+/** Project page rows (feature keys) whose agent is being started. */
+const startingFeatures = new Set<string>()
 
 // ---------------------------------------------------------------------------------------------
 // helpers
@@ -285,6 +292,11 @@ function renderProjectPage(): void {
   const helpers = { esc, rel, abs, icon }
   const active = document.activeElement as HTMLElement | null
   const focusKey = active?.getAttribute?.('data-key')
+  const repos = projectRepos(p)
+  const linkedIds = new Set(repos.map((r) => r.orcaProjectId).filter(Boolean))
+  const latest = state.orca.workspaces
+    .filter((w) => w.projectId && linkedIds.has(w.projectId))
+    .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))[0]
   $('#root').innerHTML =
     renderProjectHeader({
       name: p.name,
@@ -300,22 +312,84 @@ function renderProjectPage(): void {
       featuresPage: featuresPageFor(p),
       gitlabUrl: p.gitlabUrl || null,
       orcaProjectId: orcaProjectFor(p) ? p.orcaProjectId : null,
-      running: state.orca.workspaces.some((w) => w.projectId === p.orcaProjectId && w.state === 'working')
+      canPlan: state.orca.projects.some((o) => linkedIds.has(o.id)),
+      planAgent: agentOf(latest?.state ?? null)
     }, state.features, state.featuresLoading, helpers) +
-    `<section class="project-features" aria-label="Features">${renderFeatures(state.features, state.featuresLoading, helpers)}</section>`
+    `<section class="project-features" aria-label="Features">${renderWork(projectRows(p), state.features, state.work, state.featuresLoading, helpers, {
+      gitlab: repos.some((r) => r.gitlabUrl),
+      orca: linkedIds.size > 0,
+      starting: startingFeatures
+    })}</section>`
   if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true })
 }
 
+const AGENT_OF: Record<string, AgentState> = { working: 'working', permission: 'needs-you', done: 'done' }
+const agentOf = (workspaceState: string | null): AgentState => (workspaceState && AGENT_OF[workspaceState]) || null
+
+/** The project page rows, derived on every render from the wiki copy, Orca, GitLab and tasks. */
+function projectRows(p: any): RowGroup[] {
+  return joinFeatures({
+    project: p,
+    groups: state.features?.groups ?? [],
+    orca: state.orca,
+    mergeRequests: state.work?.mergeRequests ?? [],
+    tasks: state.data.tasks
+  })
+}
+
 async function loadFeatures(): Promise<void> {
-  if (!state.projectId || state.featuresLoading) return
+  const projectId = state.projectId
+  if (!projectId || state.featuresLoading) return
   state.featuresLoading = true
   render()
   try {
-    state.features = await request('dash.projectFeatures', { projectId: state.projectId })
-  } catch (error) {
-    toast((error as Error).message)
+    const [features, work] = await Promise.allSettled([
+      request<FeaturesResult>('dash.projectFeatures', { projectId }),
+      request('dash.projectWork', { projectId })
+    ])
+    if (features.status === 'fulfilled') state.features = features.value
+    else toast((features.reason as Error).message)
+    // A failing GitLab call must not hide the rows: it becomes a notice above them.
+    state.work = work.status === 'fulfilled'
+      ? { mergeRequests: Array.isArray(work.value?.mergeRequests) ? work.value.mergeRequests : [], errors: Array.isArray(work.value?.errors) ? work.value.errors : [] }
+      : { mergeRequests: [], errors: [(work.reason as Error).message] }
   } finally {
     state.featuresLoading = false
+    render()
+  }
+}
+
+/** Asks which linked repository a new workspace goes in, the suggested one checked. */
+function chooseRepository(row: Row, then: (orcaProjectId: string) => Promise<void>) {
+  const checked = row.suggested ?? row.startIn[0]?.orcaProjectId
+  openDialog(
+    `<h2>Where should the agent work?</h2>
+     <fieldset class="choices"><legend>A new workspace for “${esc(row.name)}” in</legend>
+       ${row.startIn.map((c) => `<label><input type="radio" name="repo" value="${esc(c.orcaProjectId)}" ${c.orcaProjectId === checked ? 'checked' : ''}> ${esc(c.name)}</label>`).join('')}
+     </fieldset>
+     <div class="dialog-foot"><div class="right"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Continue</button></div></div>`,
+    async (f) => {
+      const choice = String(f.get('repo') || '')
+      if (!row.startIn.some((c) => c.orcaProjectId === choice)) return true
+      $<HTMLDialogElement>('#dlg').close()
+      await then(choice)
+    }
+  )
+}
+
+/** Confirms, then asks the worker to start an agent on a feature; `choice` is the repository picked for a new workspace. */
+async function startFeature(projectId: string, row: Row, choice: string | null) {
+  const target = row.startIn.find((c) => c.orcaProjectId === (choice ?? row.suggested))
+  const place = row.workspace ? row.workspace.name : `a new workspace in ${target?.name ?? 'this project'}`
+  if (!confirm(`Start an agent on “${row.name}” in ${place}? It will read the feature’s wiki page to plan and work in GitLab.`)) return
+  startingFeatures.add(row.key)
+  render()
+  try {
+    const r = await request('dash.startFeatureAgent', { projectId, feature: row.key, orcaProjectId: choice ?? undefined })
+    // The worker posts orca.changed once the workspace exists: the row updates from the snapshot.
+    toast(r.message || (r.started ? `Agent started on “${row.name}”.` : 'Could not start an agent'))
+  } finally {
+    startingFeatures.delete(row.key)
     render()
   }
 }
@@ -885,6 +959,27 @@ async function onAction(el: HTMLElement) {
     }
     case 'features-refresh':
       return loadFeatures()
+    case 'feature-start': {
+      const p = project(state.projectId)
+      if (!p || startingFeatures.has(id)) return
+      const row = projectRows(p).flatMap((g) => g.rows).find((r) => r.key === id)
+      if (!row?.canStart) return
+      if (!row.workspace && row.startIn.length > 1) return chooseRepository(row, (choice) => startFeature(p.id, row, choice))
+      return startFeature(p.id, row, null)
+    }
+    case 'agent-resume': {
+      // No confirm: it reopens a session the user already ran.
+      const r = await request('dash.resumeAgent', { workspaceId: id })
+      toast(r.message || (r.started ? 'Agent resumed.' : 'Could not resume the agent'))
+      return
+    }
+    case 'features-plan': {
+      if (!state.projectId) return
+      if (!confirm('Start an agent to turn this project’s wiki meeting notes into features? It lists its proposed changes and waits for your go-ahead before writing to the wiki.')) return
+      const r = await request('dash.planFeatures', { projectId: state.projectId })
+      toast(r.message || (r.started ? 'Planning agent started.' : 'Could not start the planning agent'))
+      return
+    }
     case 'external-link': {
       const url = el.getAttribute('href')
       if (url && /^https:\/\//.test(url)) await orca.host.call('shell.openExternal', { url })
@@ -978,7 +1073,9 @@ export function start(view: View, opts: { projectId?: string } = {}): () => void
   state.view = view
   state.projectId = view === 'project' ? opts.projectId ?? null : null
   state.features = null
+  state.work = null
   state.featuresLoading = false
+  startingFeatures.clear()
   document.body.classList.add(view)
   const style = document.createElement('style')
   style.textContent = css

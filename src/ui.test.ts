@@ -18,21 +18,39 @@ function assertJson(value: any): void {
   throw new Error('input: Invalid input')
 }
 
-async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: { view?: 'full' | 'project'; projectId?: string; features?: any } = {}) {
+type AppOpts = {
+  view?: 'full' | 'project'
+  projectId?: string
+  features?: any
+  /** Orca snapshot answered by dash.get; read on every call, so tests can change it. */
+  orca?: any
+  work?: any
+  /** Answers a request before the defaults; return undefined to fall through. */
+  respond?: (name: string, input: any) => any
+}
+
+async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: AppOpts = {}) {
   const win = new Window({ url: 'https://dashboard.test' })
-  const keys = ['window', 'document', 'CSS', 'FormData', 'AbortController', 'matchMedia', 'orca']
+  const keys = ['window', 'document', 'CSS', 'FormData', 'AbortController', 'matchMedia', 'orca', 'confirm']
   const saved = keys.map((k) => Object.getOwnPropertyDescriptor(globalThis, k))
   const requests: { name: string; input: any }[] = []
+  const handlers: Record<string, ((payload: any) => void)[]> = {}
+  const confirms: string[] = []
+  let confirmAnswer = true
   let failWrites = false
   const globals: Record<string, any> = {
     window: win, document: win.document, CSS: win.CSS, FormData: win.FormData,
     AbortController: win.AbortController, matchMedia: win.matchMedia.bind(win),
+    confirm: (message: string) => { confirms.push(message); return confirmAnswer },
     orca: { host: { call: async (name: string, input: any) => { requests.push({ name, input }); return { opened: true } } }, plugin: {
-      on: () => ({ dispose() {} }),
+      on: (name: string, fn: (payload: any) => void) => { (handlers[name] ??= []).push(fn); return { dispose() {} } },
       request: async (name: string, input: any) => {
         assertJson(input)
         requests.push({ name, input })
-        if (name === 'dash.get') return { data: structuredClone(data), file: '/temporary-ui-fixture/dashboard.json', orca: { projects: [], workspaces: [], sessions: [], errors: [] } }
+        const answer = await opts.respond?.(name, input)
+        if (answer !== undefined) return structuredClone(answer)
+        if (name === 'dash.get') return { data: structuredClone(data), file: '/temporary-ui-fixture/dashboard.json', orca: structuredClone(opts.orca ?? { projects: [], workspaces: [], sessions: [], errors: [] }) }
+        if (name === 'dash.projectWork') return structuredClone(opts.work ?? { mergeRequests: [], errors: [] })
         if (name === 'dash.op') {
           if (failWrites) throw new Error('Disk unavailable')
           const result = store.ops[input.op](data, input.args)
@@ -49,7 +67,12 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: { view
   const dispose = start(opts.view ?? 'full', opts.projectId ? { projectId: opts.projectId } : undefined)
   try {
     await tick()
-    await run({ document: win.document, win, data, requests, failWrites: () => { failWrites = true } })
+    await run({
+      document: win.document, win, data, requests, confirms,
+      failWrites: () => { failWrites = true },
+      answerConfirm: (value: boolean) => { confirmAnswer = value },
+      emit: (name: string, payload: any) => { for (const fn of handlers[name] ?? []) fn(payload) }
+    })
   } finally {
     dispose()
     await win.happyDOM.close()
@@ -245,33 +268,241 @@ test('project card title opens the project page', async () => {
   })
 })
 
-test('project page shows header and grouped feature rows', async () => {
+const GL = 'https://gitlab.com/example/demo-app'
+const GL_API = 'https://gitlab.com/example/demo-api'
+const ROOM_URL = 'https://wiki.appitech.hevs.ch/doc/room-placement-AbCdE12345'
+const roomPage = (state = '🔧', name = '[**Room placement**](/doc/room-placement-AbCdE12345)', branch = 'feat/room') =>
+  `## Planned\n\n- [ ] ${state} ${name} — branch \`${branch}\`, anchors the room to the floor · [#1](${GL}/-/work_items/1) #PM/feature #PM/project/Demo\n`
+const orcaProject = (id: string, name: string) => ({ id, name, kind: 'git', path: '/' + name })
+const workspace = (id: string, branch: string | null, state: string | null = null, projectId = 'repo:1') =>
+  ({ id, name: id, projectId, branch, path: '/' + id, state, lastActivityAt: Date.now() - 5 * 60_000 })
+const snapshot = (workspaces: any[], sessions: any[] = [], projects = [orcaProject('repo:1', 'demo-app')]) => ({ projects, workspaces, sessions, errors: [] })
+const session = (workspaceId: string) => ({ sessionId: 's-' + workspaceId, agent: 'claude', title: 'Work', workspaceId, branch: null, updatedAt: 1, messageCount: 3, running: false })
+const mergeRequest = (over: any = {}) => ({ iid: 12, title: 'Room', state: 'opened', draft: false, url: GL + '/-/merge_requests/12', sourceBranch: 'feat/room', updatedAt: 1, repoUrl: GL, ...over })
+const rowNamed = (document: any, name: string) => [...document.querySelectorAll('table.features tbody tr')].find((tr: any) => tr.querySelector('td.name')?.textContent.trim() === name) as any
+const waitForReload = () => new Promise<void>((resolve) => setTimeout(resolve, 250))
+
+function demoProject(extra: any = {}) {
   const d = store.emptyData()
-  const p = store.ops.addProject(d, { name: 'Demo', phase: 'Build', goal: 'Ship the first room', featuresPage, gitlabUrl: 'https://gitlab.com/example/demo-app' })
-  store.ops.addTask(d, { title: 'Done one', projectId: p.id, status: 'done' })
+  const p = store.ops.addProject(d, { name: 'Demo', phase: 'Build', goal: 'Ship the first room', featuresPage, gitlabUrl: GL, orcaProjectId: 'repo:1', ...extra })
+  return { d, p }
+}
+
+test('project page rows show workspace, merge request, issue and agent', async () => {
+  const { d, p } = demoProject()
+  const t = store.ops.addTask(d, { title: 'Room issue', projectId: p.id, status: 'done' })
+  t.gitlab = { iid: 1, url: GL + '/-/issues/1' }
   store.ops.addTask(d, { title: 'Open one', projectId: p.id })
   await withApp(d, async ({ document, requests }: any) => {
     await tick()
     const header = document.querySelector('.project-head').textContent
-    for (const text of ['Demo', 'Build', 'Ship the first room', '1/2', 'Open one']) assert.ok(header.includes(text), text)
+    for (const text of ['Demo', 'Build', 'Ship the first room', '1/2', 'Open one', 'Agent needs you']) assert.ok(header.includes(text), text)
     assert.equal(document.querySelector('#capture'), null)
-    assert.deepEqual([...document.querySelectorAll('table.features caption .group-title')].map((c: any) => c.textContent.trim()),
-      ['demo-app 0.1 · due 2027-01-15', 'Not planned yet'])
-    const first = document.querySelector('table.features tbody tr')
-    const cells = [...first.querySelectorAll('td')].map((c: any) => c.textContent.trim())
-    assert.deepEqual(cells, ['🔀', 'Room placement', 'branch claude/x, merged into main', '#1'])
-    assert.ok(document.querySelector('table.features tbody tr:last-child').classList.contains('done'))
-    first.querySelector('a[data-act=wiki-open]').click()
+    assert.deepEqual([...document.querySelectorAll('table.features thead th')].map((c: any) => c.textContent.trim()),
+      ['Feature', 'Work', 'Merge request', 'Issue', 'Agent', 'Actions'])
+    const row = document.querySelector('table.features tbody tr')
+    const text = row.textContent.replace(/\s+/g, ' ')
+    for (const part of ['Room placement', 'feat/room', '!12 open', '#1 closed', 'Needs you']) assert.ok(text.includes(part), part)
+    assert.ok(row.classList.contains('needs-you'))
+    assert.ok(!document.querySelector('#root').textContent.includes('anchors the room'), 'no wiki description')
+    assert.ok(row.querySelector('[data-act=ws-open][data-id=ws1]'))
+    row.querySelector('a[data-act=wiki-open]').click()
     await tick()
-    assert.equal(requests.filter((r: any) => r.name === 'dash.openWiki')[0].input.url, 'https://wiki.appitech.hevs.ch/doc/room-placement-AbCdE12345')
-    first.querySelector('a[data-act=external-link]').click()
+    assert.equal(requests.filter((r: any) => r.name === 'dash.openWiki')[0].input.url, ROOM_URL)
+    row.querySelector('td.mr a[data-act=external-link]').click()
     await tick()
-    assert.equal(requests.filter((r: any) => r.name === 'shell.openExternal')[0].input.url, 'https://gitlab.com/example/demo-app/-/work_items/1')
-    const before = requests.filter((r: any) => r.name === 'dash.projectFeatures').length
+    assert.equal(requests.filter((r: any) => r.name === 'shell.openExternal')[0].input.url, GL + '/-/merge_requests/12')
+    const count = (name: string) => requests.filter((r: any) => r.name === name).length
+    const before = [count('dash.projectFeatures'), count('dash.projectWork')]
+    assert.deepEqual(before, [1, 1])
     document.querySelector('[data-act=features-refresh]').click()
     await tick()
-    assert.equal(requests.filter((r: any) => r.name === 'dash.projectFeatures').length, before + 1)
-  }, { view: 'project', projectId: p.id, features: featuresResult() })
+    assert.deepEqual([count('dash.projectFeatures'), count('dash.projectWork')], [2, 2])
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([workspace('ws1', 'feat/room', 'permission')]),
+    work: { mergeRequests: [mergeRequest()], errors: [] }
+  })
+})
+
+test('agent state follows Orca without refetching the wiki', async () => {
+  const { d, p } = demoProject()
+  const opts: AppOpts = { view: 'project', projectId: p.id, features: featuresResult({ groups: parseFeatures(roomPage()) }), orca: snapshot([workspace('ws1', 'feat/room', 'permission')]) }
+  await withApp(d, async ({ document, requests, emit }: any) => {
+    await tick()
+    assert.ok(document.querySelector('table.features tbody tr').textContent.includes('Needs you'))
+    opts.orca = snapshot([workspace('ws1', 'feat/room', 'working')])
+    emit('orca.changed', { at: Date.now() })
+    await waitForReload()
+    const row = document.querySelector('table.features tbody tr')
+    assert.ok(row.textContent.includes('Working'))
+    assert.ok(!row.classList.contains('needs-you'))
+    assert.equal(requests.filter((r: any) => r.name === 'dash.projectFeatures').length, 1)
+  }, opts)
+})
+
+test('start agent asks first and names the feature', async () => {
+  const { d, p } = demoProject()
+  let answer: any = { started: true }
+  await withApp(d, async ({ document, requests, confirms, answerConfirm }: any) => {
+    await tick()
+    const starts = () => requests.filter((r: any) => r.name === 'dash.startFeatureAgent')
+    answerConfirm(false)
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.equal(starts().length, 0)
+    assert.equal(confirms[0], 'Start an agent on “Room placement” in ws1? It will read the feature’s wiki page to plan and work in GitLab.')
+    answerConfirm(true)
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.deepEqual(starts().map((r: any) => r.input), [{ projectId: p.id, feature: ROOM_URL }])
+    assert.equal(requests.filter((r: any) => r.name === 'dash.projectFeatures').length, 1, 'no wiki refetch after a start')
+    answer = { started: false, message: 'An agent is already working on this feature.' }
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.match(document.querySelector('#toast').textContent, /already working/)
+    answer = { started: true, message: 'The agent started, but the dashboard could not remember its workspace.' }
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.match(document.querySelector('#toast').textContent, /could not remember/)
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([workspace('ws1', 'feat/room', 'done')]),
+    respond: (name) => (name === 'dash.startFeatureAgent' ? answer : undefined)
+  })
+})
+
+test('start asks which repository when the feature has no workspace and two are linked', async () => {
+  const { d, p } = demoProject()
+  store.ops.updateProject(d, { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:2', gitlabUrl: GL_API }] } })
+  await withApp(d, async ({ document, win, requests, confirms }: any) => {
+    await tick()
+    document.querySelector('[data-act=feature-start]').click()
+    await tick()
+    assert.equal(document.querySelector('#dlg').open, true)
+    const radios = [...document.querySelectorAll('#dlg input[type=radio]')] as any[]
+    assert.deepEqual(radios.map((r) => r.value), ['repo:1', 'repo:2'])
+    assert.deepEqual(radios.map((r) => r.checked), [true, false])
+    assert.equal(requests.filter((r: any) => r.name === 'dash.startFeatureAgent').length, 0, 'nothing starts before the choice')
+    radios[1].checked = true
+    const form = document.querySelector('#dlg form')
+    form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+    await tick()
+    await tick()
+    assert.equal(confirms[0], 'Start an agent on “Room placement” in a new workspace in demo-api? It will read the feature’s wiki page to plan and work in GitLab.')
+    assert.deepEqual(requests.filter((r: any) => r.name === 'dash.startFeatureAgent').map((r: any) => r.input), [{ projectId: p.id, feature: ROOM_URL, orcaProjectId: 'repo:2' }])
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: parseFeatures(roomPage()) }),
+    orca: snapshot([], [], [orcaProject('repo:1', 'demo-app'), orcaProject('repo:2', 'demo-api')]),
+    respond: (name) => (name === 'dash.startFeatureAgent' ? { started: true } : undefined)
+  })
+})
+
+test('merged, released and done features offer no Start agent; unlisted workspaces offer Open and Resume only', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document, requests, confirms }: any) => {
+    await tick()
+    const acts = (tr: any) => [...tr.querySelectorAll('td.actions [data-act]')].map((b: any) => b.dataset.act)
+    assert.deepEqual(acts(rowNamed(document, 'Splash screen')), [], 'done and released')
+    assert.deepEqual(acts(rowNamed(document, 'Room placement')), [], 'merge request merged')
+    assert.deepEqual(acts(rowNamed(document, 'Score logging')), ['feature-start'])
+    const unlisted = [...document.querySelectorAll('table.features')].find((t: any) => t.querySelector('caption').textContent.includes('Workspaces not on the Features page')) as any
+    assert.ok(unlisted)
+    const row = unlisted.querySelector('tbody tr')
+    assert.equal(row.querySelector('td.name').textContent.trim(), '—')
+    assert.deepEqual(acts(row), ['ws-open', 'agent-resume'])
+    row.querySelector('[data-act=agent-resume]').click()
+    await tick()
+    assert.equal(confirms.length, 0, 'resume reopens a session without asking')
+    assert.deepEqual(requests.filter((r: any) => r.name === 'dash.resumeAgent').map((r: any) => r.input), [{ workspaceId: 'ws-other' }])
+    assert.match(document.querySelector('#toast').textContent, /already running/)
+  }, {
+    view: 'project', projectId: p.id, features: featuresResult(),
+    orca: snapshot([workspace('ws-other', 'feat/other', 'done')], [session('ws-other')]),
+    work: { mergeRequests: [mergeRequest({ iid: 3, state: 'merged', sourceBranch: 'claude/x' })], errors: [] },
+    respond: (name) => (name === 'dash.resumeAgent' ? { started: false, message: 'That session is already running.' } : undefined)
+  })
+})
+
+test('plan features from notes confirms then asks the worker', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document, requests, confirms, answerConfirm }: any) => {
+    await tick()
+    const plans = () => requests.filter((r: any) => r.name === 'dash.planFeatures')
+    answerConfirm(false)
+    document.querySelector('[data-act=features-plan]').click()
+    await tick()
+    assert.equal(plans().length, 0)
+    assert.equal(confirms[0], 'Start an agent to turn this project’s wiki meeting notes into features? It lists its proposed changes and waits for your go-ahead before writing to the wiki.')
+    answerConfirm(true)
+    document.querySelector('[data-act=features-plan]').click()
+    await tick()
+    assert.deepEqual(plans().map((r: any) => r.input), [{ projectId: p.id }])
+  }, { view: 'project', projectId: p.id, features: featuresResult(), orca: snapshot([]), respond: (name) => (name === 'dash.planFeatures' ? { started: true } : undefined) })
+  const unlinked = demoProject({ orcaProjectId: null })
+  await withApp(unlinked.d, async ({ document }: any) => {
+    await tick()
+    assert.equal(document.querySelector('[data-act=features-plan]'), null, 'no plan button without a linked Orca project')
+    assert.ok(document.querySelector('#root').textContent.includes('Link this project to an Orca project to see workspaces and agents.'))
+  }, { view: 'project', projectId: unlinked.p.id, features: featuresResult(), orca: snapshot([]) })
+})
+
+test('without a wiki copy the page still lists the project\'s workspaces', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    assert.ok(document.querySelector('#root').textContent.includes('Set DASH_OUTLINE_TOKEN'))
+    const captions = [...document.querySelectorAll('table.features caption')].map((c: any) => c.textContent.trim())
+    assert.deepEqual(captions, ['Workspaces not on the Features page'])
+    assert.ok(document.querySelector('table.features tbody tr').textContent.includes('feat/side'))
+  }, {
+    view: 'project', projectId: p.id,
+    features: featuresResult({ groups: [], fetchedAt: null, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }),
+    orca: snapshot([workspace('ws-side', 'feat/side')])
+  })
+})
+
+test('a failing GitLab repository shows a notice and keeps the rows', async () => {
+  const { d, p } = demoProject()
+  const error = 'https://gitlab.com/example/api: GitLab returned HTTP 404 …'
+  const base: AppOpts = { view: 'project', projectId: p.id, features: featuresResult({ groups: parseFeatures(roomPage()) }), orca: snapshot([workspace('ws1', 'feat/room')]) }
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    assert.ok(document.querySelector('#root').textContent.includes(`Merge requests: ${error}`))
+    assert.ok(document.querySelector('table.features tbody tr').textContent.includes('feat/room'))
+  }, { ...base, work: { mergeRequests: [], errors: [error] } })
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    await tick()
+    assert.ok(document.querySelector('#root').textContent.includes('Merge requests: GitLab is down'))
+    assert.ok(document.querySelector('table.features tbody tr').textContent.includes('feat/room'))
+  }, { ...base, respond: (name) => { if (name === 'dash.projectWork') throw new Error('GitLab is down') } })
+})
+
+test('wiki behind is marked with its reason', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    const badge = document.querySelector('table.features tbody tr .wiki-behind')
+    assert.ok(badge)
+    assert.equal(badge.textContent.trim(), 'wiki behind')
+    assert.equal(badge.getAttribute('title'), 'The wiki says idea, but work has started.')
+  }, { view: 'project', projectId: p.id, features: featuresResult({ groups: parseFeatures(roomPage('💡')) }), orca: snapshot([workspace('ws1', 'feat/room')]) })
+})
+
+test('names and branches from the wiki are escaped', async () => {
+  const { d, p } = demoProject()
+  const evil = '<img src=x onerror=1>'
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    assert.equal(document.querySelectorAll('#root img, #root [onerror]').length, 0)
+    const row = document.querySelector('table.features tbody tr')
+    assert.equal(row.querySelector('td.name').textContent.trim(), evil)
+    assert.ok(row.querySelector('td.work').textContent.includes('feat/<b>x</b>'))
+  }, { view: 'project', projectId: p.id, features: featuresResult({ groups: parseFeatures(roomPage('🔧', `**${evil}**`, 'feat/<b>x</b>')) }), orca: snapshot([]) })
 })
 
 test('project page empty and error states', async () => {
@@ -285,11 +516,16 @@ test('project page empty and error states', async () => {
     [featuresResult({ stale: true, needsToken: true, error: 'Set DASH_OUTLINE_TOKEN to an Outline API key to read the Features page.' }), 'Showing the copy from']
   ]
   for (const [features, text] of cases) {
-    await withApp(d, async ({ document }: any) => {
+    await withApp(d, async ({ document, requests }: any) => {
       await tick()
-      assert.ok(document.querySelector('#root').textContent.includes(text), text)
+      const root = document.querySelector('#root').textContent
+      assert.ok(root.includes(text), text)
+      assert.ok(root.includes('Link this project to an Orca project to see workspaces and agents.'))
+      assert.equal(requests.filter((r: any) => r.name === 'dash.projectWork').length, 1)
       if (features.stale) assert.equal(document.querySelectorAll('table.features').length, 2)
-    }, { view: 'project', projectId: p.id, features })
+      if (features.stale) assert.deepEqual([...document.querySelector('table.features').querySelectorAll('thead th')].map((c: any) => c.textContent.trim()),
+        ['Feature', 'Work', 'Issue', 'Agent', 'Actions'], 'no Merge request column without a GitLab repository')
+    }, { view: 'project', projectId: p.id, features, work: { mergeRequests: [], errors: [] } })
   }
   await withApp(d, async ({ document }: any) => {
     await tick()

@@ -11,7 +11,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: 
 
 const fixture = fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8')
 
-test('parses groups, rows, links and descriptions from a Features page', () => {
+test('parses groups, rows and links from a Features page', () => {
   const groups = parseFeatures(fixture)
   assert.deepEqual(groups.map((g) => g.title), ['demo-app 0.1 · due 2027-01-15', 'Not planned yet'])
   const [planned, later] = groups
@@ -19,17 +19,15 @@ test('parses groups, rows, links and descriptions from a Features page', () => {
   assert.equal(planned.noteUrl, 'https://gitlab.com/example/demo-app/-/milestones/1')
   assert.deepEqual(planned.features[0], {
     state: '🔀', name: 'Room placement', url: 'https://wiki.appitech.hevs.ch/doc/room-placement-AbCdE12345',
-    description: 'branch claude/x, merged into main', branch: 'claude/x',
-    issueUrl: 'https://gitlab.com/example/demo-app/-/work_items/1', issueLabel: '#1', done: false
+    branch: 'claude/x', issueUrl: 'https://gitlab.com/example/demo-app/-/work_items/1', issueLabel: '#1', done: false
   })
-  assert.equal(planned.features[1].description, 'branch feat/score, logs to check — on a headset')
   assert.equal(planned.features[1].url, 'https://wiki.appitech.hevs.ch/doc/score-logging-BBBBBBBBBB')
   assert.equal(planned.features.at(-1)!.name, 'Splash screen')
   assert.equal(planned.features.at(-1)!.done, true)
   assert.equal(planned.features.at(-1)!.state, '🚀')
-  assert.deepEqual(later.features.map((f) => [f.state, f.name, f.url, f.description]), [
-    ['💡', 'CI pipeline', null, 'branch feat/ci'],
-    ['💡', 'Hand tracking', null, '']
+  assert.deepEqual(later.features.map((f) => [f.state, f.name, f.url, f.branch]), [
+    ['💡', 'CI pipeline', null, 'feat/ci'],
+    ['💡', 'Hand tracking', null, null]
   ])
   const all = groups.flatMap((g) => g.features.map((f) => f.name))
   assert.ok(!all.includes('Not a row') && !all.some((n) => /headset/.test(n)))
@@ -127,7 +125,7 @@ test('a fresh fetch is returned even when the cache cannot be written', async ()
 
 test('a cached copy without branch reads as null', async () => {
   const dir = temp()
-  const feature = { state: '🔧', name: 'A', url: null, description: '', issueUrl: null, issueLabel: null, done: false }
+  const feature = { state: '🔧', name: 'A', url: null, issueUrl: null, issueLabel: null, done: false }
   fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ proj_demo: { page, title: 'T', fetchedAt: 1, groups: [
     { title: 'G', features: [feature, { ...feature, name: 'B', branch: 7 }, { ...feature, name: 'C', branch: 'feat/c' }] }
   ] } }))
@@ -144,6 +142,21 @@ test('a corrupted cache is cleaned before it is shown', async () => {
   ] } }))
   const result = await loadFeatures(dir, project, { fetcher: fakeWiki(401).fetcher, env })
   assert.equal(result.stale, true)
-  assert.deepEqual(result.groups, [{ title: 'Ok', note: null, noteUrl: null, features: [{ state: null, name: '5', url: null, description: '', branch: null, issueUrl: null, issueLabel: null, done: true }] }])
+  assert.deepEqual(result.groups, [{ title: 'Ok', note: null, noteUrl: null, features: [{ state: null, name: '5', url: null, branch: null, issueUrl: null, issueLabel: null, done: true }] }])
   assert.deepEqual([result.title, result.fetchedAt], [null, null])
+})
+
+test('features no longer carry a description, and an old cache entry with one still loads', async () => {
+  const parsed = parseFeatures(fixture).flatMap((g) => g.features)
+  assert.ok(parsed.length > 0)
+  assert.ok(parsed.every((f) => !('description' in f)))
+  const dir = temp()
+  const old = { state: '🔧', name: 'Old row', url: null, description: 'text the wiki had', branch: 'feat/old', issueUrl: null, issueLabel: null, done: false }
+  fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ proj_demo: { page, title: 'Features', fetchedAt: 5, groups: [{ title: 'G', note: null, noteUrl: null, features: [old] }] } }))
+  const result = await loadFeatures(dir, project, { fetcher: fakeWiki().fetcher, env: {} })
+  assert.equal(result.stale, true)
+  assert.deepEqual(result.groups, [{ title: 'G', note: null, noteUrl: null, features: [{ state: '🔧', name: 'Old row', url: null, branch: 'feat/old', issueUrl: null, issueLabel: null, done: false }] }])
+  const fresh = temp()
+  await loadFeatures(fresh, project, { fetcher: fakeWiki().fetcher, env, now: () => 1 })
+  assert.ok(!fs.readFileSync(path.join(fresh, 'wiki-cache.json'), 'utf8').includes('"description"'))
 })

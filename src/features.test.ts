@@ -6,7 +6,7 @@ const R2 = 'https://gitlab.com/example/two'
 const ws = (id: string, projectId: string | null, branch: string | null, lastActivityAt: number | null = 1, state: string | null = null) =>
   ({ id, name: id, projectId, branch, path: '/' + id, state, lastActivityAt })
 const feat = (over: Record<string, unknown> = {}) => ({
-  state: '🔧', name: 'Search', url: 'https://wiki.example/doc/search', description: '', branch: 'feat/search',
+  state: '🔧', name: 'Search', url: 'https://wiki.example/doc/search', branch: 'feat/search',
   issueUrl: null, issueLabel: null, done: false, ...over
 })
 const group = (...features: any[]) => [{ title: 'G', note: null, noteUrl: null, features }]
