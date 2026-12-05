@@ -1,7 +1,9 @@
 // The UI <-> worker contract, declared once: ui/*.ts and src/worker.ts both read it.
-export {}
+import type { FeaturesResult } from '../lib/outline.mjs'
 
-export type View = 'panel' | 'full'
+export type { FeaturesResult }
+
+export type View = 'panel' | 'full' | 'project'
 
 export interface OrcaSnapshot {
   projects: { id: string; name: string; kind: string; path: string; hidden?: boolean }[]
@@ -37,6 +39,10 @@ declare module 'orca' {
     'dash.syncGitlab': { input: { projectId: string }; output: { added: number; updated: number } }
     /** Opens the full dashboard in Orca's main area. */
     'dash.openFull': { input: {}; output: { opened: boolean; message?: string } }
+    /** Opens a project's page (its launcher file) in Orca's main area. */
+    'dash.openProject': { input: { projectId: string }; output: { opened: boolean; message?: string } }
+    /** Fetches a project's wiki Features page as table rows; the last copy when the wiki is unreachable. */
+    'dash.projectFeatures': { input: { projectId: string }; output: FeaturesResult }
     /** Shows a project's most recent workspace in Orca. */
     'dash.openWorkspace': { input: { orcaProjectId?: string; workspaceId?: string }; output: { opened: boolean; message?: string } }
     /** Shows an Appitech wiki link in Orca's built-in browser (a split on the right, reused). */

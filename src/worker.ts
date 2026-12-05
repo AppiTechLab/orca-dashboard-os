@@ -9,6 +9,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
 import { syncGitlab } from '../lib/gitlab.mjs'
 import { openWikiInOrca } from '../lib/orca-browser.mjs'
+import { loadFeatures } from '../lib/outline.mjs'
 import type { OrcaSnapshot } from './protocol'
 
 const SNAPSHOT_TTL = 4000
@@ -273,9 +274,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  async function openFull(): Promise<{ opened: boolean; message?: string }> {
-    await ready
-    const { launcher } = store.ensure(dir)
+  /** Opens a launcher file in the editor, from the local workspace holding the data folder. */
+  async function openLauncher(launcher: string): Promise<{ opened: boolean; message?: string }> {
     const snap = await orcaSnapshot(true)
     const real = fs.realpathSync(launcher)
     const home = snap.workspaces
@@ -288,12 +288,32 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!home) {
       return {
         opened: false,
-        message: `Add ${path.dirname(real)} to Orca as a folder project to open the full dashboard (orca repo add --path ${shellQuote(path.dirname(real))} --kind folder).`
+        message: `Add ${store.resolveDir(dir)} to Orca as a folder project to open dashboard pages (orca repo add --path ${shellQuote(store.resolveDir(dir))} --kind folder).`
       }
     }
     await call('editor.open', { workspaceId: home.workspace.id, path: path.relative(home.root, real) })
     return { opened: true }
   }
+
+  async function openFull(): Promise<{ opened: boolean; message?: string }> {
+    await ready
+    return openLauncher(store.ensure(dir).launcher)
+  }
+
+  orca.panels.handle('dash.openProject', async ({ projectId }) => {
+    await ready
+    const project = store.read(dir).projects.find((p: any) => p.id === projectId)
+    if (!project) return { opened: false, message: 'This project no longer exists.' }
+    store.ensure(dir)
+    return openLauncher(store.ensureProjectLauncher(dir, project))
+  })
+
+  orca.panels.handle('dash.projectFeatures', async ({ projectId }) => {
+    await ready
+    const project = store.read(dir).projects.find((p: any) => p.id === projectId)
+    if (!project) return { page: null, title: null, groups: [], fetchedAt: null, stale: false, error: 'This project no longer exists.', needsToken: false }
+    return loadFeatures(dir, project)
+  })
 
   orca.panels.handle('dash.openFull', openFull)
 

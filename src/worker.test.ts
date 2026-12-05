@@ -372,3 +372,46 @@ test('changing dataDir with equal revisions refreshes panels and redirects subse
   assert.equal(store.read(second).tasks.length, 2)
   await worker.deactivate()
 })
+
+test('dash.openProject writes the launcher and opens it in the data folder workspace', async () => {
+  const dir = tempDir()
+  const local = { ...orcaResults['workspace.list'].workspaces[0], id: 'local', path: dir, hostId: 'local' }
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [local], truncated: false }, 'editor.open': { opened: true } } })
+  const worker = await mountWorker(main, { host })
+  const { result: p } = store.apply(dir, 'addProject', { name: 'Client Portal' })
+  const r: any = await worker.request('dash.openProject', { projectId: p.id })
+  assert.equal(r.opened, true)
+  const open: any = host.calls.find((c) => c.method === 'editor.open')?.params
+  assert.equal(open.workspaceId, 'local')
+  assert.match(open.path.split(path.sep).join('/'), /^projects\/client-portal-[a-z0-9]{6}\.orcadash$/)
+  assert.equal(store.projectIdFromLauncher(fs.readFileSync(path.join(dir, open.path), 'utf8')), p.id)
+  const gone: any = await worker.request('dash.openProject', { projectId: 'proj_missing' })
+  assert.equal(gone.opened, false)
+  assert.match(gone.message, /no longer exists/)
+  await worker.deactivate()
+})
+
+test('dash.projectFeatures returns the parsed rows without the token', async () => {
+  const dir = tempDir()
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const worker = await mountWorker(main, { host })
+  const { result: p } = store.apply(dir, 'addProject', { name: 'Demo', featuresPage: 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm' })
+  const text = fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8')
+  const originalFetch = globalThis.fetch
+  const originalToken = process.env.DASH_OUTLINE_TOKEN
+  globalThis.fetch = (async () => Response.json({ data: { title: 'Features', text } })) as typeof fetch
+  process.env.DASH_OUTLINE_TOKEN = 'secret-test-token'
+  try {
+    const r: any = await worker.request('dash.projectFeatures', { projectId: p.id })
+    assert.deepEqual(r.groups.map((g: any) => g.title), ['demo-app 0.1 · due 2027-01-15', 'Not planned yet'])
+    assert.equal(r.stale, false)
+    assert.ok(!JSON.stringify(r).includes('secret-test-token'))
+    const gone: any = await worker.request('dash.projectFeatures', { projectId: 'proj_missing' })
+    assert.match(gone.error, /no longer exists/)
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalToken === undefined) delete process.env.DASH_OUTLINE_TOKEN
+    else process.env.DASH_OUTLINE_TOKEN = originalToken
+    await worker.deactivate()
+  }
+})
