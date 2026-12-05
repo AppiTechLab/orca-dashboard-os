@@ -36,7 +36,7 @@ and do their work in GitLab.
 - Writing to the wiki or to GitLab from the dashboard. Agents do that; the page only reads.
 - Showing wiki text: feature descriptions, decisions, progress notes. The row links to the page.
 - Creating GitLab issues, milestones or merge requests from the page.
-- Changing the Projects widget, the header of the project page, or the GitLab issue sync.
+- Changing the header of the project page, or what the GitLab issue sync does with an issue.
 
 ## Anti-goals
 
@@ -48,6 +48,9 @@ and do their work in GitLab.
 - The wiki or GitLab token in `dashboard.json`, logs, or anything the UI receives.
 
 ## Approaches considered
+
+Chosen with it, by the user: a dashboard project links to several repositories, rather than one
+repository per dashboard project (smaller, but features in other repositories would be link-only).
 
 1. **Features from the wiki as rows, live state joined on the branch** (chosen by the user). Keeps
    the wiki as the list of features, including ideas with no branch yet, and adds only what Orca
@@ -68,25 +71,45 @@ null. The fetch, cache, token handling and grouping stay as built. `description`
 to the UI or kept in the cache. The line's state icon (💡 🔧 🔀 🚀) is kept, but only to detect
 that the wiki is behind (below); it is not shown as the row's state.
 
+### Several repositories per project
+
+A Features page often covers several repositories, so a dashboard project links to several
+(decided by the user).
+
+- New project field `repos`: an ordered list of `{ orcaProjectId, gitlabUrl }`, each entry holding
+  one or both. The project editor shows it as a list to add to, edit and remove from; the CLI gets
+  `dash update-project --add-repo` / `--remove-repo` (exact flags left to the builder).
+- The existing `orcaProjectId` and `gitlabUrl` stay as they are and count as the first repository,
+  so existing data, the Projects widget, the task hand-off and the header keep working unchanged.
+  `repos` holds the additional ones. An Orca project can belong to one dashboard project only,
+  as today.
+- GitLab issue sync, manual and automatic, covers every linked GitLab project. Tasks are already
+  told apart by GitLab's global issue id, so issues from two repositories cannot collide. One
+  repository failing does not stop the others; the card reports which one failed.
+- Merge requests are read from every linked GitLab project.
+- New Orca projects offered for sorting in the Projects widget exclude those already linked here.
+
 ### The join
 
-For a dashboard project linked to an Orca project (`orcaProjectId`):
+For a dashboard project, across all its linked repositories:
 
-- **Workspace**: the Orca workspace of that project whose `branch` equals the feature's branch.
-  With several, the most recently active.
+- **Workspace**: the Orca workspace, in any linked Orca project, whose `branch` equals the
+  feature's branch. With several, the most recently active.
 - **Feature without a branch on its line**: the workspace the page itself created for it (see
   *Start agent*), remembered in the dashboard data.
 - **Agent**: from `agents.list` for that workspace: `working`, `blocked`/`waiting` (shown as one
   state, "Needs you"), `done`, or none. With several agents in a workspace, show the most urgent:
   needs you, then working, then done. Sessions from the existing snapshot give the last session to
   resume when no agent is live.
-- **Merge request**: the project's GitLab merge request whose source branch equals the feature's
-  branch; the most recently updated when several. Shows its number and state (open, draft, merged,
+- **Merge request**: the merge request, in any linked GitLab project, whose source branch equals
+  the feature's branch; the most recently updated when several. When the row has a workspace and
+  its repository entry has a GitLab URL, only that repository is searched. Shows its number and state (open, draft, merged,
   closed) and links to it.
 - **Issue**: the issue link on the feature line, with open/closed taken from the already synced
   GitLab tasks when that issue is among them; otherwise just the link.
 
-A project not linked to an Orca project shows the rows with wiki link, merge request and issue
+Rows name their repository (the Orca project's name) in the Work column when the project has more
+than one. A project not linked to any Orca project shows the rows with wiki link, merge request and issue
 only, and a note that linking it to an Orca project adds workspaces and agents.
 
 ### Merge requests
@@ -137,7 +160,9 @@ or its name when the line has no link). The UI asks for confirmation first, nami
 the agent (the plugin's existing agent setting) and the workspace or "a new workspace".
 
 - Workspace exists: `agent.launch` there.
-- No workspace: `workspace.create` in the Orca project with the agent and prompt. Its name comes
+- No workspace, several linked Orca projects: the confirmation asks which repository, preselecting
+  the one holding the feature's merge request or issue when there is one, else the first.
+- No workspace: `workspace.create` in that Orca project with the agent and prompt. Its name comes
   from the feature's branch when the line has one, else from the feature name in kebab-case.
   `workspace.create` always makes a new branch and Orca derives its name, so the result may differ
   from the wiki's. Therefore the returned workspace id is saved against the feature in the
@@ -151,7 +176,7 @@ the agent (the plugin's existing agent setting) and the workspace or "a new work
   no branch join for such a project, so its rows show wiki link, issue and the folder's agent.
 - The prompt, in plain words: work on feature *name* of project *name*; read its wiki page
   (*link*) and the project's Features page (*link*) to plan before changing anything; track and
-  deliver the work in GitLab (*project URL*; the feature's issue *link* when it has one; open a
+  deliver the work in GitLab (*that repository's project URL*; the feature's issue *link* when it has one; open a
   merge request); follow the repository's own instructions for branches, commits and wiki updates.
   It does not tell the agent to update dashboard tasks: tasks reach the dashboard through the
   GitLab sync.
@@ -167,8 +192,9 @@ and writes the features they call for. The page starts that agent; it never writ
 
 - A page-level button **Plan features from notes**, next to Refresh, shown when the project is
   linked to an Orca project. Confirmation first, as for Start agent.
-- New handler `dash.planFeatures { projectId }`: `agent.launch` in the project's most recent
-  workspace (the same lookup the task hand-off uses), one launch at a time per project.
+- New handler `dash.planFeatures { projectId }`: `agent.launch` in the most recent workspace
+  among the project's linked Orca projects, one launch at a time per project. The prompt lists the
+  linked repositories so new feature lines can say where each feature belongs.
 - New optional project field `meetingNotes`: a wiki document link (same validation as
   `featuresPage`), set in the project editor and with `dash update-project --notes <url>`.
 - The prompt, in plain words: read the project's meeting notes on the wiki (*link*, or search the
@@ -216,3 +242,5 @@ and writes the features they call for. The page starts that agent; it never writ
 - Saving the workspace id for every workspace the page creates, and letting the agent pick up an
   existing branch itself.
 - Folder (non-git) projects launch in their folder workspace.
+- Keeping `orcaProjectId` / `gitlabUrl` as the first repository and adding `repos` for the rest.
+- Issue sync covers every linked GitLab project.
