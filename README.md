@@ -31,7 +31,8 @@ Then, in Orca:
 `~/orca/dashboard/dashboard.json`). It reads your projects, workspaces and agent status (*Last worked
 on*, *Projects*). It reads the titles of your past agent sessions, never their content. It opens
 workspaces and files (*Open* buttons and the full view), and starts agents (the hand-to-agent button
-only, after you confirm). The optional GitLab sync reads issues from a project you link.
+only, after you confirm). The optional GitLab sync reads issues from a project you link, and a
+project page reads the Appitech wiki Features page you link to it.
 
 **Updating:** `orca plugin update tonykey.dashboard-os` (or `--all`). New access always asks for
 approval again.
@@ -93,12 +94,36 @@ in a split beside the workspace on screen, and reuse that wiki tab on later clic
 show the page (no workspace open, or the `orca` command is unavailable), it opens in your usual
 browser instead.
 
+### Project pages
+
+Click a project's name on its card to open that project's page in Orca's main area. The top shows
+where the project stands: space, status, phase, goal, task progress, *Next*, and links to its
+Features page, GitLab project and Orca workspace. Below, its features come from the project's
+Appitech wiki **Features** page, one table per planned version and then *Not planned yet*: each
+row shows the feature's state (💡 idea · 🔧 on a branch · 🔀 merged · 🚀 in a release), its name
+linked to its wiki page, a short description and its issue. Done lines stay at the end, dimmed.
+
+Link the page in the project editor (**Wiki Features page**, a `…/doc/…` link) or with
+`dash update-project "Name" --features <url>`. Without one, a pinned wiki page whose link starts
+with `features-` is used.
+
+Reading the wiki needs an Outline API key with read access: create one in the wiki under
+*Settings → API*, and set `DASH_OUTLINE_TOKEN` to it in the environment that starts Orca, then
+restart Orca. The key is sent only to `wiki.appitech.hevs.ch` and is never saved. The page
+fetches the Features page when it opens and when you select Refresh. If the wiki cannot be reached,
+it shows the last copy it fetched, says when that copy is from, and keeps it in `wiki-cache.json`
+next to `dashboard.json`.
+
+The page opens from a small launcher file in `projects/` inside the data folder, so that folder
+must be in Orca as a folder project, as for the full dashboard.
+
 ## Where it shows up
 
 | Surface | How to get there |
 | --- | --- |
 | **Sidebar panel**: the compact, always-there view | Right sidebar → *Dashboard* (gauge icon) |
 | **Full dashboard** in the main area | ⌥⌘D, the status bar item, *Dashboard OS: Open full dashboard*, or the expand button in the panel |
+| **Project page** in the main area | Click a project's name on its card |
 | **Status bar**: `2 focus · 3 inbox` | Bottom bar. It turns amber when something is blocked |
 | **CLI** for you, bots and agents | `dash brief`, `dash idea "…"`, … (see [docs/BOTS.md](docs/BOTS.md)) |
 | **Palette** | *Dashboard OS: Open full dashboard* · *Dashboard OS: Install dash CLI* |
