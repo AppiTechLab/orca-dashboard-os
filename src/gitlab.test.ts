@@ -150,11 +150,11 @@ test('an invalid hand-edited repository URL fails only that repository', async (
 test('syncing throws when every repository fails, naming the repository when several are linked', async () => {
   const { dir, projectId } = twoRepos()
   await assert.rejects(syncGitlab(dir, projectId, async () => new Response(null, { status: 503 })),
-    (error: Error) => error.message.startsWith('https://gitlab.com/example/app: GitLab returned HTTP 503'))
+    (error) => (error as Error).message.startsWith('https://gitlab.com/example/app: GitLab returned HTTP 503'))
   assert.equal(store.read(dir).projects[0].gitlabLastSyncedAt ?? null, null)
   const single = setup()
   await assert.rejects(syncGitlab(single.dir, single.projectId, async () => new Response(null, { status: 503 })),
-    (error: Error) => error.message === 'GitLab returned HTTP 503 for gitlab.example.')
+    (error) => (error as Error).message === 'GitLab returned HTTP 503 for gitlab.example.')
 })
 
 const mr = (iid: number, extra: Record<string, unknown> = {}) => ({
