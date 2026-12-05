@@ -112,7 +112,7 @@ test('a project with no Orca project still gets merge request and issue', () => 
   const p = { id: 'p', orcaProjectId: null, gitlabUrl: R1, repos: [], featureWorkspaces: {} }
   const row = rowOf({
     project: p, groups: group(feat({ issueUrl: R1 + '/-/work_items/4', issueLabel: '#4' })),
-    mergeRequests: [mr()], tasks: [{ status: 'done', gitlab: { url: R1 + '/-/issues/4' } }]
+    mergeRequests: [mr()], tasks: [{ status: 'done', gitlab: { url: R1 + '/-/issues/4', state: 'closed' } }]
   })
   assert.equal(row.workspace, null)
   assert.deepEqual(row.startIn, [])
@@ -123,11 +123,14 @@ test('a project with no Orca project still gets merge request and issue', () => 
 
 test('issue state comes from the synced task naming the same repository and number', () => {
   const issueOf = (tasks: any[]) => rowOf({ groups: group(feat({ issueUrl: R1 + '/-/work_items/4', issueLabel: '#4' })), tasks }).issue.state
-  assert.equal(issueOf([{ status: 'todo', gitlab: { url: 'https://GitLab.com/example/one/-/issues/4' } }]), 'open')
-  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/4' } }]), 'closed')
-  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/5' } }]), null)
-  assert.equal(issueOf([{ status: 'done', gitlab: { url: R2 + '/-/issues/4' } }]), null)
-  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '//-/issues/4' } }]), 'closed')
+  assert.equal(issueOf([{ status: 'todo', gitlab: { url: 'https://GitLab.com/example/one/-/issues/4', state: 'opened' } }]), 'open')
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/4', state: 'closed' } }]), 'closed')
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/5', state: 'closed' } }]), null)
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R2 + '/-/issues/4', state: 'closed' } }]), null)
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '//-/issues/4', state: 'closed' } }]), 'closed')
+  // The state is GitLab's, not the dashboard task's: marking the task done by hand does not close the issue.
+  assert.equal(issueOf([{ status: 'done', gitlab: { url: R1 + '/-/issues/4', state: 'opened' } }]), 'open')
+  assert.equal(issueOf([{ status: 'todo', gitlab: { url: R1 + '/-/issues/4', state: 'closed' } }]), 'closed')
   assert.equal(issueOf([]), null)
   assert.equal(rowOf({ groups: group(feat()) }).issue, null)
 })

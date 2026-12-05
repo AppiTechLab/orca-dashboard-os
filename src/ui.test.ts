@@ -308,7 +308,7 @@ function demoProject(extra: any = {}) {
 test('project page rows show workspace, merge request, issue and agent', async () => {
   const { d, p } = demoProject()
   const t = store.ops.addTask(d, { title: 'Room issue', projectId: p.id, status: 'done' })
-  t.gitlab = { iid: 1, url: GL + '/-/issues/1' }
+  t.gitlab = { iid: 1, url: GL + '/-/issues/1', state: 'closed' }
   store.ops.addTask(d, { title: 'Open one', projectId: p.id })
   await withApp(d, async ({ document, requests }: any) => {
     await tick()
