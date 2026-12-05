@@ -455,6 +455,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         const row = rows.flatMap((g) => g.rows).find((r) => r.kind === 'feature' && r.key === feature)
         if (!row) return { started: false, message: 'This feature is no longer on the Features page. Refresh the page.' }
         if (row.agent === 'working' || row.agent === 'needs-you') return { started: false, message: 'An agent is already working on this feature.' }
+        // The row has somewhere to start but cannot: it is done, released (🚀) or merged.
+        if (!row.canStart && (row.workspace || row.startIn.length)) return { started: false, message: 'This feature is already done.' }
         const repos = projectRepos(project)
         const prompt = (target: string | null) => featurePrompt({
           project: project.name,
@@ -473,21 +475,24 @@ export default function activate(orca: OrcaWorkerApi): void {
         const target = orcaProjectId && row.startIn.some((c) => c.orcaProjectId === orcaProjectId) ? orcaProjectId : row.suggested
         if (!target) return { started: false, message: 'Link this project to an Orca project first.' }
         const orcaProject = snap.projects.find((p) => p.id === target)
+        let workspaceId: string
         if (orcaProject?.kind !== 'git') {
           // A folder project has no branches: work in its latest workspace instead of a new worktree.
           const ws = latestWorkspace(snap, target)
           if (!ws) return { started: false, message: 'No Orca workspace for this project yet.' }
           await call('agent.launch', { workspaceId: ws.id, agent: await agentName(), prompt: prompt(target) })
-          return { started: true }
+          workspaceId = ws.id
+        } else {
+          const agent = await agentName()
+          ;({ workspaceId } = await call('workspace.create', {
+            projectId: target,
+            ...(orcaProject.hostId ? { hostId: orcaProject.hostId } : {}),
+            name: workspaceName(row),
+            agent,
+            prompt: prompt(target)
+          }))
         }
-        const agent = await agentName()
-        const { workspaceId } = await call('workspace.create', {
-          projectId: target,
-          ...(orcaProject.hostId ? { hostId: orcaProject.hostId } : {}),
-          name: workspaceName(row),
-          agent,
-          prompt: prompt(target)
-        })
+        // Remembering the workspace gives the row its agent state, so a second start is refused while it works.
         try {
           store.apply(root, 'setFeatureWorkspace', { project: project.id, feature, workspaceId })
         } catch (error) {
@@ -501,7 +506,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('dash.resumeAgent', async ({ workspaceId }) => {
+    await ready
     const snap = await orcaSnapshot(true)
+    const linked = new Set(store.read(dir).projects.flatMap((p: any) => projectRepos(p).map((r) => r.orcaProjectId)).filter(Boolean))
+    const ws = snap.workspaces.find((w) => w.id === workspaceId)
+    if (!ws?.projectId || !linked.has(ws.projectId)) return { started: false, message: 'This workspace does not belong to a dashboard project.' }
     const session = snap.sessions
       .filter((s) => s.workspaceId === workspaceId)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0]

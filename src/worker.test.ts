@@ -620,8 +620,60 @@ test('a feature whose agent is working is refused', async () => {
   await worker.deactivate()
 })
 
+test('a folder project launches in its workspace, remembers it and refuses a second start while it works', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  const folder = orcaWorkspace('ws-folder', 'repo:1', 'main', 3000)
+  const host = mockHost({ settings: { dataDir: dir, agent: 'claude' }, results: featureResults({
+    'project.list': { projects: [orcaProject('repo:1', 'demo-app', { kind: 'folder' })], truncated: false },
+    'workspace.list': { workspaces: [folder], truncated: false }
+  }) })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI })
+  assert.equal(r.started, true, r.message)
+  assert.equal(host.callsOf('workspace.create').length, 0)
+  assert.equal((host.callsOf('agent.launch')[0] as any).workspaceId, 'ws-folder')
+  assert.equal(store.read(dir).projects[0].featureWorkspaces[CI], 'ws-folder')
+  host.respond('workspace.list', { workspaces: [{ ...folder, status: { ...folder.status, state: 'working' } }], truncated: false })
+  const again: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI })
+  assert.deepEqual(again, { started: false, message: 'An agent is already working on this feature.' })
+  assert.equal(host.callsOf('agent.launch').length, 1)
+  await worker.deactivate()
+})
+
+test('a done or released feature is refused by the worker', async () => {
+  const dir = tempDir()
+  const p = featureProject(dir)
+  const host = mockHost({ settings: { dataDir: dir }, results: featureResults() })
+  const worker = await mountWorker(main, { host })
+  const groups = parseFeatures(fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8'))
+  const splash = groups.flatMap((g: any) => g.features).find((f: any) => f.name === 'Splash screen')
+  const done: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: splash.url })
+  assert.deepEqual(done, { started: false, message: 'This feature is already done.' })
+  // Released on the wiki (🚀) but its checkbox not ticked.
+  for (const g of groups) for (const f of g.features) if (f.name === 'CI pipeline') f.state = '🚀'
+  fs.writeFileSync(path.join(dir, 'wiki-cache.json'), JSON.stringify({ [p.id]: { page: FEATURES_PAGE, title: 'Features', fetchedAt: 1, groups } }))
+  const released: any = await worker.request('dash.startFeatureAgent', { projectId: p.id, feature: CI })
+  assert.deepEqual(released, { started: false, message: 'This feature is already done.' })
+  assert.equal(host.callsOf('agent.launch').length + host.callsOf('workspace.create').length, 0)
+  await worker.deactivate()
+})
+
+test('resume is refused for a workspace outside every dashboard project', async () => {
+  const dir = tempDir()
+  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const worker = await mountWorker(main, { host })
+  const r: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws1' })
+  assert.deepEqual(r, { started: false, message: 'This workspace does not belong to a dashboard project.' })
+  const unknown: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws-none' })
+  assert.deepEqual(unknown, { started: false, message: 'This workspace does not belong to a dashboard project.' })
+  assert.equal(host.callsOf('agent.resume').length, 0)
+  await worker.deactivate()
+})
+
 test('resume uses the workspace\'s latest session', async () => {
   const dir = tempDir()
+  store.apply(dir, 'addProject', { name: 'Portal', orcaProjectId: 'repo:1' })
   const session = orcaResults['agent.listSessions'].sessions[0]
   const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'agent.listSessions': { sessions: [
     { ...session, sessionId: 's-old', updatedAt: 1000 },
@@ -640,9 +692,12 @@ test('resume uses the workspace\'s latest session', async () => {
 
 test('resume with no session says so', async () => {
   const dir = tempDir()
-  const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })
+  const p = store.apply(dir, 'addProject', { name: 'Portal', orcaProjectId: 'repo:9' }).result
+  // The workspace's Orca project is an additional repository of the dashboard project.
+  store.apply(dir, 'updateProject', { id: p.id, patch: { repos: [{ orcaProjectId: 'repo:1' }] } })
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'agent.listSessions': { sessions: [], truncated: false } } })
   const worker = await mountWorker(main, { host })
-  const r: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws-none' })
+  const r: any = await worker.request('dash.resumeAgent', { workspaceId: 'ws1' })
   assert.deepEqual(r, { started: false, message: 'No earlier agent session in this workspace.' })
   assert.equal(host.callsOf('agent.resume').length, 0)
   await worker.deactivate()
