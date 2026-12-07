@@ -724,6 +724,8 @@ function renderOutstanding(i: number, total: number): string {
     )
     .join('')
   const pf = project(state.projectFilter)
+  const expansion = new Map(Array.from(document.querySelectorAll<HTMLDetailsElement>('details[data-group-key]'), el => [el.dataset.groupKey, el.open]))
+  const groupAttrs = (key: string, initial: boolean) => `data-group-key="${esc(key)}" ${(expansion.get(key) ?? initial) ? 'open' : ''}`
   const head = `<div class="filters">${filters}${pf ? `<button class="btn sm" data-act="project-filter" data-id="${esc(pf.id)}" data-key="pf-clear">${esc(pf.name)} <span aria-hidden="true">✕</span><span class="sr">(clear project filter)</span></button>` : ''}</div>`
   const groupHtml = [...groups.entries()]
     .map(([pid, list]) => {
@@ -731,8 +733,8 @@ function renderOutstanding(i: number, total: number): string {
       if (state.data.gitlabReadOnly) {
         const epics = new Map<string, any[]>()
         for (const task of list) { const group = epics.get(task.phase) || []; group.push(task); epics.set(task.phase, group) }
-        return `<details class="group" open><summary>${esc(p.name)} (${list.length})</summary>${[...epics].map(([name, members]) =>
-          `<details class="group"><summary>${esc(name || 'No epic')} (${members.length})</summary><ul class="list">${members.map(t => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul></details>`).join('')}</details>`
+        return `<details class="group" ${groupAttrs(pid, true)}><summary>${esc(p.name)} (${list.length})</summary>${[...epics].map(([name, members]) =>
+          `<details class="group" ${groupAttrs(JSON.stringify([pid, name]), false)}><summary>${esc(name || 'No epic')} (${members.length})</summary><ul class="list">${members.map(t => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul></details>`).join('')}</details>`
       }
       return `<div class="group"><div class="group-head"><span class="dot ${esc(p?.space || '')}"></span>${esc(p ? p.name : 'No project')} <span class="n">${list.length}</span></div>
         <ul class="list">${list.map((t) => taskRow(t, { showProject: false })).join('')}</ul></div>`
