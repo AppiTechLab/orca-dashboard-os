@@ -27,6 +27,7 @@ test('GitLab pulls all pages, matches stable IDs and preserves local workflow ac
   const closed = { ...issue, id: 124, iid: 8, state: 'closed', closed_at: '2026-01-01T11:00:00Z' }
   const pages: typeof fetch = async (input) => {
     const url = new URL(String(input))
+    if (/\/(epics|merge_requests)$/.test(url.pathname)) return page([])
     assert.equal(url.pathname, '/api/v4/projects/team%2Fsubgroup%2Fportal/issues')
     return url.searchParams.get('page') === '1' ? page([issue], '2') : page([closed])
   }
@@ -44,11 +45,50 @@ test('GitLab pulls all pages, matches stable IDs and preserves local workflow ac
   assert.equal(done.status, 'done')
   assert.equal(done.title, changed.title)
   assert.equal(done.priority, 'high')
+  assert.equal(done.phase, '')
   assert.equal(done.notes, 'Reproduce locally')
   assert.equal(done.focus, false)
   assert.deepEqual(await syncGitlab(dir, projectId, pages), { added: 0, updated: 0, failed: [] })
   await syncGitlab(dir, projectId, async () => page([{ ...issue, updated_at: '2026-01-03T12:00:00Z' }]))
   assert.equal(store.read(dir).tasks.find((t: any) => t.id === open.id).status, 'todo')
+})
+
+test('empty group epics, duplicate titles, renamed epics and issue parent changes survive repeated sync', async () => {
+  const { dir, projectId } = setup()
+  const epic = (id: number, title: string) => ({ id, iid: id, title, web_url: 'https://gitlab.example/groups/team/subgroup/-/epics/' + id })
+  let catalog = [epic(1, 'Pilot'), epic(2, 'Pilot')]
+  let parent: ReturnType<typeof epic> | null = catalog[0]
+  let groupFailure = false
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input))
+    if (url.pathname.endsWith('/issues')) return page([{ ...issue, epic: parent }])
+    if (url.pathname.endsWith('/merge_requests')) return page([])
+    assert.equal(url.pathname, '/api/v4/groups/team%2Fsubgroup/epics')
+    if (groupFailure) return new Response(null, { status: 503 })
+    return url.searchParams.get('page') === '1' ? page(catalog.slice(0, 1), '2') : page(catalog.slice(1))
+  }
+  await syncGitlab(dir, projectId, fetcher)
+  const p = store.read(dir).projects[0]
+  assert.equal(p.phases.length, 2)
+  const [first, second] = p.phases
+  assert.notEqual(first, second)
+  const imported = store.read(dir).tasks[0]
+  assert.equal(imported.phase, first)
+  assert.throws(() => store.apply(dir, 'updateTask', { id: imported.id, phase: second }), /parent epic/)
+  assert.throws(() => store.apply(dir, 'updateProject', { id: projectId, addPhases: ['Fiction'] }), /GitLab epic/)
+  store.apply(dir, 'addTask', { projectId, title: 'Local work', phase: second })
+  store.apply(dir, 'updateProject', { id: projectId, phase: second })
+  catalog = [epic(1, 'Pilot'), epic(2, 'Rollout')]
+  parent = catalog[1]
+  await syncGitlab(dir, projectId, fetcher)
+  assert.deepEqual(store.read(dir).tasks.map((t: any) => t.phase), ['Rollout', 'Rollout'])
+  assert.equal(store.read(dir).projects[0].phase, 'Rollout')
+  groupFailure = true
+  parent = null
+  const result = await syncGitlab(dir, projectId, fetcher)
+  assert.match(result.failed[0].message, /Group epics/)
+  assert.deepEqual(store.read(dir).projects[0].phases, ['Pilot', 'Rollout'])
+  assert.equal(store.read(dir).tasks.find((t: any) => t.id === imported.id).phase, '')
 })
 
 test('GitLab page errors and project relinks during a pull leave imported tasks untouched', async () => {

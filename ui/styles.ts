@@ -62,6 +62,7 @@ body.full h1 { font-size: 24px; letter-spacing: -.02em; }
 .summary b { color: var(--fg); font-weight: 600; }
 .tools { display: flex; gap: var(--s1); flex: none; }
 
+.gitlab-readonly .add-inline, .gitlab-readonly [data-act="task-new"], .gitlab-readonly [data-act="features-plan"] { display: none; }
 /* ---------- controls ---------- */
 .btn {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 10px;
@@ -112,7 +113,7 @@ body.full h1 { font-size: 24px; letter-spacing: -.02em; }
 .capture input[type=text] {
   flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 6px 4px; font-size: 14px;
 }
-.capture select, .field select, .field input, .field textarea {
+.capture select, .field select, .field input, .field textarea, .phase-row [name=phaseName] {
   border: 1px solid var(--border); border-radius: 7px; background: var(--bg); min-height: 30px; padding: 0 8px;
 }
 .capture select { width: 38%; max-width: 240px; min-width: 0; font-size: 12px; }
@@ -152,8 +153,8 @@ body.full .widget { padding: var(--s4); }
 .row + .row { border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
 .row:hover { background: color-mix(in srgb, var(--accent) 70%, transparent); }
 .row .main { min-width: 0; display: grid; gap: 1px; }
-.row .t { overflow-wrap: anywhere; cursor: pointer; border: 0; background: none; padding: 0; text-align: left; line-height: 1.4; }
-.row .t:hover { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
+.row .t, .next .t { overflow-wrap: anywhere; cursor: pointer; border: 0; background: none; padding: 0; text-align: left; line-height: 1.4; }
+.row .t:hover, .next .t { text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; }
 .row.done .t { color: var(--muted-fg); text-decoration: line-through; }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--muted-fg); font-size: 12px; }
 .meta .sep::before { content: "·"; }
@@ -267,6 +268,8 @@ dialog {
   padding: 0; width: min(480px, calc(100vw - 24px)); box-shadow: 0 24px 64px -16px rgb(0 0 0 / .45);
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
+#ask { padding: var(--s4); }
+#ask-message { margin: 0 0 var(--s3); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; }
 dialog[open] { animation: pop .2s var(--ease); }
 @keyframes pop { from { opacity: 0; transform: translateY(6px) scale(.98); } }
 dialog form { display: grid; gap: var(--s3); padding: var(--s4); }
@@ -302,7 +305,16 @@ body.project .shell { padding: var(--s5) var(--s6) var(--s6); gap: var(--s4); ma
 body.project h1 { font-size: 24px; letter-spacing: -.02em; }
 body.project #top:empty { display: none; }
 .project-page { display: grid; gap: var(--s5); }
+#project-tasks summary { cursor: pointer; font-weight: 600; }
 .project-head { display: grid; gap: var(--s2); }
+.phase-plan, .phase-plan ol { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.phase-plan ol { padding: 0; margin: 0; list-style-position: inside; }
+.phase-plan li { color: var(--muted-fg); font-size: 13px; overflow-wrap: anywhere; }
+.phase-plan li[aria-current] { color: var(--fg); font-weight: 600; }
+#phase-rows { display: grid; gap: var(--s2); }
+.phase-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--s1); }
+.phase-row label { display: inline-flex; align-items: center; font-size: 12px; }
+.phase-row:first-child [data-phase-up] { visibility: hidden; }
 .project-head .eyebrow { display: flex; align-items: center; gap: 6px; }
 .project-head .goal { margin: 4px 0 0; color: var(--muted-fg); max-width: 70ch; }
 .project-head .tools { align-items: center; gap: var(--s2); }

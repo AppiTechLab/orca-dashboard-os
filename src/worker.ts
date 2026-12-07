@@ -9,7 +9,8 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import * as store from '../lib/store.mjs'
 import { projectRepos } from '../lib/repos.mjs'
 import { fetchMergeRequests, syncGitlab } from '../lib/gitlab.mjs'
-import { openWikiInOrca } from '../lib/orca-browser.mjs'
+import { gitlabView } from '../lib/gitlab-view.mjs'
+import { openGitlabInOrca, openWikiInOrca } from '../lib/orca-browser.mjs'
 import { loadFeatures } from '../lib/outline.mjs'
 import { featuresPageFor } from '../lib/wiki.mjs'
 import { joinFeatures } from '../lib/features.mjs'
@@ -157,6 +158,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function updateStatus(data: any): Promise<void> {
+    data = gitlabView(data)
     const open = data.tasks.filter((t: any) => t.status !== 'done')
     const focus = open.filter((t: any) => t.focus || t.status === 'doing').length
     const inbox = data.ideas.filter((i: any) => i.status === 'inbox').length
@@ -260,11 +262,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   }, 2000)
   poll.unref()
 
-  orca.panels.handle('dash.get', async () => {
+  orca.panels.handle('dash.get', async (input) => {
     await ready
     const dataDir = dir!
     const [data, snap] = await Promise.all([Promise.resolve(store.read(dataDir)), orcaSnapshot()])
-    return { data, orca: snap, file: store.dataPath(dataDir) }
+    return { data: input?.gitlabOnly ? gitlabView(data) : data, orca: snap, file: store.dataPath(dataDir) }
   })
 
   orca.panels.handle('dash.op', async ({ op, args }) => {
@@ -341,6 +343,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const { workspaces = [] } = (await call('workspace.list', {})) ?? {}
     return workspaces.find((w: any) => w.id === context.workspaceId)?.path ?? null
   }
+
+  orca.panels.handle('dash.openGitlab', async ({ url }) => {
+    await ready
+    const hosts = store.read(dir!).projects.flatMap((p: any) => projectRepos(p).flatMap(r => r.gitlabUrl ? [new URL(r.gitlabUrl).origin] : []))
+    return openGitlabInOrca(url, hosts, await focusedWorkspacePath())
+  })
 
   orca.panels.handle('dash.openWiki', async ({ url }) => {
     try {

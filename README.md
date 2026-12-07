@@ -4,6 +4,13 @@ A personal command centre built into [Orca](https://github.com/stablyai/orca) as
 what you worked on last, where each project stands, what's outstanding, and an inbox for ideas. It
 splits **Day work** from **Home & side** projects, and your bots and agents can write to it.
 
+The dashboard reads issues, group epics and merge requests from its linked GitLab repositories.
+Focus shows open issues assigned to you, ordered by due date. Last worked on shows recent issue
+and merge request updates. Outstanding groups open issues by project and epic. Idea inbox uses
+the GitLab labels `idea` and `proposal`. Use the search field to filter issues and activity.
+Project names open their dashboard pages. GitLab links open in Orca's internal navigator.
+Space assignments, layout preferences, wiki and workspace shortcuts are dashboard settings.
+
 ## Install
 
 Needs Orca 1.4.291 or newer, with plugins turned on (Settings → Plugins → *Turn on plugins*).
@@ -100,6 +107,24 @@ dash update-project "Client portal" --remove-repo https://gitlab.com/my-group/cl
 ```
 
 `--remove-repo` takes the Orca project id or the GitLab URL of the repository to unlink.
+
+### Project phases
+
+Open a project and select **Add phases** or **Edit phases**. Use **Add phase** for each stage, in
+order, and select **Current** beside the stage in progress. You can rename a phase, move it up,
+or remove it before saving. The project page shows the full plan and the card shows the current stage.
+The same controls are available in the project card's pencil editor.
+
+Expand **Open tasks** on the project page to see tasks grouped by phase. Select **Add task**
+beside a phase to create a task there. To assign an existing task or GitLab issue, click its
+title, choose a **Phase**, and save. **Unassigned** clears the assignment. Renaming a phase
+keeps its tasks together. Removing a phase returns its tasks to **Unassigned**.
+Assignments are local to the dashboard and survive GitLab syncs.
+
+The CLI also accepts `--phase` on `dash task`, `dash update-task`, and `dash list tasks`.
+
+From the CLI, append phases with repeatable `--add-phase` options and select the current one
+with `--phase`, for example `dash update-project "Client portal" --add-phase "Pilot" --add-phase "Launch" --phase "Pilot"`.
 
 ### Appitech wiki pages
 

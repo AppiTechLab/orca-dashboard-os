@@ -27,6 +27,22 @@ test('CLI booleans before positionals, -- separator and identity round-trip', ()
   assert.equal(json(dir, 'start', t.id).doneAt, null)
 })
 
+test('legacy phases and repeatable CLI phase additions survive reload and current-phase changes', () => {
+  const dir = temp()
+  fs.writeFileSync(store.dataPath(dir), JSON.stringify({ projects: [{ id: 'p1', name: 'Portal', phase: 'Discovery' }] }))
+  assert.deepEqual(json(dir, 'list', 'projects')[0].phases, ['Discovery'])
+  const p = json(dir, 'update-project', 'Portal', '--add-phase', 'Build', '--add-phase', 'User testing')
+  assert.deepEqual(p.phases, ['Discovery', 'Build', 'User testing'])
+  assert.equal(p.phase, 'Discovery')
+  assert.equal(json(dir, 'update-project', p.id, '--phase', 'Build', '--add-phase', 'Build').phase, 'Build')
+  assert.deepEqual(json(dir, 'brief').projects[0].phases, p.phases)
+  assert.throws(() => store.apply(dir, 'updateProject', { id: p.id, patch: { phases: ['Build', 'Build'] } }), /different name/)
+  assert.deepEqual(store.read(dir).projects[0].phases, p.phases)
+  const cleared = store.apply(dir, 'updateProject', { id: p.id, patch: { phases: [] } }).result
+  assert.equal(cleared.phase, '')
+  assert.deepEqual(cleared.phases, [])
+})
+
 test('CLI list and brief resolve project IDs, prefixes, space names and all', () => {
   const dir = temp()
   const p = json(dir, 'project', 'Client portal', '--space', 'Day work')
@@ -37,6 +53,19 @@ test('CLI list and brief resolve project IDs, prefixes, space names and all', ()
   assert.equal(json(dir, 'list', 'projects', '--project', p.id).length, 1)
   assert.equal(json(dir, 'list', 'tasks', '--space', 'all').length, 2)
   assert.equal(json(dir, 'brief', '--space', 'Day work').outstanding.length, 1)
+})
+
+test('CLI task phases are scoped to the project, filterable, and cleared on a move', () => {
+  const dir = temp()
+  const p = json(dir, 'project', 'One', '--phase', 'Plan', '--add-phase', 'Build')
+  const q = json(dir, 'project', 'Two', '--phase', 'Build')
+  const t = json(dir, 'task', 'Draft', '--project', p.id, '--phase', 'Plan')
+  assert.equal(t.phase, 'Plan')
+  assert.equal(json(dir, 'update-task', t.id, '--phase', 'Build').phase, 'Build')
+  assert.equal(json(dir, 'list', 'tasks', '--phase', 'Build').length, 1)
+  assert.equal(run(dir, 'update-task', t.id, '--project', q.id, '--phase', 'Plan').status, 1)
+  assert.equal(store.read(dir).tasks[0].projectId, p.id)
+  assert.equal(json(dir, 'update-task', t.id, '--project', q.id).phase, '')
 })
 
 test('CLI rejects missing option values, unknown options, missing IDs and ambiguous projects', () => {

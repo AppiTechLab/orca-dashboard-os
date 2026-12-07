@@ -13,7 +13,7 @@ Read
 
 Capture
   dash idea "text" [--project p] [--space s]
-  dash task "title" [--project p] [--space s] [--priority high|normal|low] [--assignee who] [--focus] [--notes n]
+  dash task "title" [--project p] [--phase name] [--space s] [--priority high|normal|low] [--assignee who] [--focus] [--notes n]
   dash log "what happened" [--project p] [--kind note|progress|done|decision|blocker]
 
 Update
@@ -21,12 +21,13 @@ Update
   dash start <taskId>                    Mark a task doing
   dash block <taskId> [--notes why]      Mark a task blocked
   dash focus <taskId> [--off]            Pin or unpin a task to Focus
-  dash update-task <taskId> [--title t] [--status s] [--priority p] [--assignee a] [--project p] [--notes n]
+  dash update-task <taskId> [--title t] [--status s] [--priority p] [--assignee a] [--project p] [--phase name] [--notes n]
   dash promote <ideaId> [--project p]    Turn an idea into a task
   dash archive <ideaId>
-  dash project "name" [--space s] [--phase ph] [--goal g] [--next n] [--gitlab <project-url>]
+  dash project "name" [--space s] [--phase ph] [--add-phase name]... [--goal g] [--next n] [--gitlab <project-url>]
   dash update-project <name|id> [--phase ph] [--next n] [--status active|paused|done] [--space s] [--orca <orcaProjectId>]
                                 [--gitlab <project-url>] [--features <wiki-doc-url>]
+                                [--add-phase name]...  Append phases in order. --phase selects the current phase.
                                 [--notes <wiki-doc-url>] [--add-repo <orcaProjectId>[,<project-url>]] [--remove-repo <orcaProjectId|project-url>]
 
 Identity
@@ -51,10 +52,11 @@ function parse(argv) {
         if (eq >= 0) throw new Error(`--${key} does not take a value`)
         flags[key] = true
       } else {
-        if (!values.has(key)) throw new Error(`Unknown option --${key}`)
+        if (key !== 'add-phase' && !values.has(key)) throw new Error(`Unknown option --${key}`)
         const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
         if (value === undefined || value.startsWith('--')) throw new Error(`--${key} requires a value`)
-        flags[key] = value
+        if (key === 'add-phase') (flags[key] ??= []).push(value)
+        else flags[key] = value
       }
     } else pos.push(a)
   }
@@ -88,6 +90,7 @@ function taskLine(data, t) {
     t.focus ? '*' : ' ',
     t.title,
     p ? `(${p.name})` : '',
+    t.phase ? `[${t.phase}]` : '',
     t.priority !== 'normal' ? `#${t.priority}` : '',
     t.assignee !== 'me' ? `@${t.assignee}` : '',
     `{${short(t.id)}}`
@@ -133,7 +136,8 @@ async function main() {
         (!space || spaceOf(data, item) === space) &&
         (!project || item.projectId === project.id)
       if (what === 'tasks') {
-        const tasks = data.tasks.filter((t) => (flags.all || t.status !== 'done') && inScope(t))
+        const tasks = data.tasks.filter((t) => (flags.all || t.status !== 'done') && inScope(t) &&
+          (flags.phase === undefined || t.phase === flags.phase))
         return out(tasks, tasks.map((t) => taskLine(data, t)).join('\n') || '(no tasks)')
       }
       if (what === 'ideas') {
@@ -158,6 +162,7 @@ async function main() {
       const t = op('addTask', {
         title: text,
         project: flags.project,
+        phase: flags.phase,
         space: flags.space,
         priority: flags.priority,
         assignee: flags.assignee,
@@ -187,7 +192,7 @@ async function main() {
     }
     case 'update-task': {
       const patch = {}
-      for (const k of ['title', 'status', 'priority', 'assignee', 'notes', 'project', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
+      for (const k of ['title', 'status', 'priority', 'assignee', 'notes', 'project', 'space', 'phase']) if (flags[k] !== undefined) patch[k] = flags[k]
       const t = op('updateTask', { id: rest[0], patch, by })
       return out(t, `Updated ${t.title}`)
     }
@@ -200,7 +205,7 @@ async function main() {
       return out(i, 'Archived.')
     }
     case 'project': {
-      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab, featuresPage: flags.features })
+      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, addPhases: flags['add-phase'], goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab, featuresPage: flags.features })
       return out(p, `Project added {${short(p.id)}}`)
     }
     case 'update-project': {
@@ -208,6 +213,7 @@ async function main() {
       for (const k of ['name', 'phase', 'goal', 'next', 'status', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
       if (flags.orca !== undefined) patch.orcaProjectId = flags.orca === true ? null : flags.orca
       if (flags.gitlab !== undefined) patch.gitlabUrl = flags.gitlab
+      if (flags['add-phase'] !== undefined) patch.addPhases = flags['add-phase']
       if (flags.features !== undefined) patch.featuresPage = flags.features
       if (flags.notes !== undefined) patch.meetingNotes = flags.notes
       if (flags['add-repo'] !== undefined || flags['remove-repo'] !== undefined) {

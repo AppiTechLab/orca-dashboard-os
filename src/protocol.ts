@@ -34,7 +34,7 @@ export interface OrcaSnapshot {
 declare module 'orca' {
   interface PluginRequests {
     /** The dashboard data plus a live snapshot of Orca. */
-    'dash.get': { input: { view: View }; output: { data: any; orca: OrcaSnapshot; file: string } }
+    'dash.get': { input: { view: View; gitlabOnly?: boolean }; output: { data: any; orca: OrcaSnapshot; file: string } }
     /** Runs one store operation (addTask, updateIdea, ...) and answers the new data. */
     'dash.op': { input: { op: string; args: Record<string, unknown> }; output: { result: any; data: any; file: string } }
     'dash.syncGitlab': { input: { projectId: string }; output: { added: number; updated: number; failed: { url: string; message: string }[] } }
@@ -47,6 +47,7 @@ declare module 'orca' {
     /** Shows a project's most recent workspace in Orca. */
     'dash.openWorkspace': { input: { orcaProjectId?: string; workspaceId?: string }; output: { opened: boolean; message?: string } }
     /** Shows an Appitech wiki link in Orca's built-in browser (a split on the right, reused). */
+    'dash.openGitlab': { input: { url: string }; output: { opened: boolean } }
     'dash.openWiki': { input: { url: string }; output: { opened: boolean; message?: string } }
     /** Links the dash CLI into ~/.local/bin. */
     'dash.installCli': { input: {}; output: { installed: boolean; message: string } }

@@ -106,6 +106,7 @@ function dashProjectForOrca(orcaProjectId: string | null) {
   return orcaProjectId ? state.data.projects.find((p: any) => linkedOrcaIds(p).has(orcaProjectId)) : null
 }
 function lastActivity(p: any): number {
+  if (state.data.gitlabReadOnly) return p.touchedAt
   const ids = linkedOrcaIds(p)
   const ws = state.orca.workspaces.filter((w) => w.projectId && ids.has(w.projectId))
   return Math.max(p.touchedAt || 0, ...ws.map((w) => w.lastActivityAt || 0))
@@ -126,7 +127,7 @@ async function request<T = any>(name: string, input: unknown): Promise<T> {
 async function load(): Promise<void> {
   const sequence = ++loadSequence
   try {
-    const r = await request('dash.get', { view: state.view })
+    const r = await request('dash.get', { view: state.view, gitlabOnly: true })
     if (sequence !== loadSequence) return
     if (state.file === r.file && state.data && r.data.rev < state.data.rev) return
     state.data = r.data
@@ -144,7 +145,7 @@ async function op(name: string, args: Record<string, unknown>, ok?: string) {
   try {
     const r = await request('dash.op', { op: name, args })
     ++loadSequence
-    if (r.file && state.file && r.file !== state.file) await load()
+    if (state.data?.gitlabReadOnly || (r.file && state.file && r.file !== state.file)) await load()
     else {
       if (!state.data || r.data.rev >= state.data.rev) state.data = r.data
       render()
@@ -173,18 +174,34 @@ function toast(msg: string) {
 // ---------------------------------------------------------------------------------------------
 // derived
 
+let gitlabQuery = ''
+function matchesQuery(title: string) { return title.toLowerCase().includes(gitlabQuery.toLowerCase()) }
 function openTasks() {
-  return state.data.tasks.filter((t: any) => t.status !== 'done' && inSpace(t))
+  return state.data.tasks.filter((t: any) => t.status !== 'done' && inSpace(t) && matchesQuery(t.title))
 }
 function rankTasks(list: any[]) {
+  if (state.data.gitlabReadOnly) return [...list].sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || b.updatedAt - a.updatedAt)
   const pr: any = { high: 0, normal: 1, low: 2 }
   const st: any = { doing: 0, blocked: 1, todo: 2, done: 3 }
   return [...list].sort(
     (a, b) => Number(b.focus) - Number(a.focus) || st[a.status] - st[b.status] || pr[a.priority] - pr[b.priority] || b.updatedAt - a.updatedAt
   )
 }
+function projectTaskOverview(tasks: any[]) {
+  const counts = { todo: 0, doing: 0, blocked: 0, done: 0 }
+  for (const t of tasks) counts[t.status as keyof typeof counts]++
+  const open = rankTasks(tasks.filter((t) => t.status !== 'done'))
+  const next = open.find((t) => t.status === 'doing' || t.status === 'todo')
+  const summary = tasks.length
+    ? `${counts.todo} to do · ${counts.doing} in progress · ${counts.blocked} blocked · ${counts.done}/${tasks.length} done`
+    : 'No tasks yet'
+  const nextLink = next
+    ? `<div class="next"><b>Next task</b> <button class="t" data-act="task-edit" data-id="${esc(next.id)}" data-key="next-${esc(next.id)}">${esc(next.title)}</button></div>`
+    : ''
+  return { done: counts.done, open, summary: state.data.gitlabReadOnly ? (tasks.length - counts.done) + ' open \u00b7 ' + counts.done + ' closed' : summary, nextLink }
+}
 function inboxIdeas() {
-  return state.data.ideas.filter((i: any) => i.status === 'inbox' && (space() === 'all' || !spaceOf(i) || spaceOf(i) === space()))
+  return state.data.ideas.filter((i: any) => i.status === 'inbox' && matchesQuery(i.text) && (space() === 'all' || !spaceOf(i) || spaceOf(i) === space()))
 }
 
 type Moment = { at: number; text: string; who: string; kind: string; projectId: string | null; workspaceId?: string | null; running?: boolean; sub?: string }
@@ -260,9 +277,16 @@ function render(): void {
       : `<div class="skeleton"></div><div class="skeleton"></div>`
     return
   }
+  document.body.classList.toggle('gitlab-readonly', Boolean(state.data.gitlabReadOnly))
   if (state.view === 'project') return renderProjectPage()
   $('#top').innerHTML = renderTop()
-  renderCaptureOptions()
+  if (state.data.gitlabReadOnly) {
+    if (!document.querySelector('#gitlab-search')) {
+      $('#capture').innerHTML = '<div class="capture"><div class="capture-row"><label for="gitlab-search">Search GitLab</label><input id="gitlab-search" type="search" placeholder="Filter issues and activity"></div></div>'
+      const input = $<HTMLInputElement>('#gitlab-search')
+      input.oninput = () => { gitlabQuery = input.value; render() }
+    }
+  } else renderCaptureOptions()
   const layout = state.data.prefs.layout[state.view]
   const visible = layout.order.filter((w: WidgetId) => !layout.hidden.includes(w))
   const hidden = layout.order.filter((w: WidgetId) => layout.hidden.includes(w))
@@ -285,6 +309,19 @@ function render(): void {
   }
 }
 
+function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined): string {
+  const phases: string[] = p.phases || []
+  if (!phases.length && !open.length) return ''
+  const list = (tasks: any[]) => `<ul class="list">${tasks.map((t) => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul>`
+  const groups = new Map<string, any[]>([...phases, ''].map((name) => [name, []]))
+  for (const t of open) (groups.get(t.phase) || groups.get('')!).push(t)
+  const body = phases.length ? [...groups].map(([phase, tasks]) =>
+    `<section class="group"><div class="group-head"><span>${esc(phase || 'Unassigned')} (${tasks.length})</span>
+       <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
+       ${tasks.length ? list(tasks) : ''}</section>`).join('') : list(open)
+  return `<details id="project-tasks"${expanded ? ' open' : ''}><summary>Open tasks (${open.length})</summary>${body}</details>`
+}
+
 function renderProjectPage(): void {
   const p = project(state.projectId)
   $('#top').innerHTML = ''
@@ -294,7 +331,8 @@ function renderProjectPage(): void {
     return
   }
   const tasks = state.data.tasks.filter((t: any) => t.projectId === p.id)
-  const nextTask = rankTasks(tasks.filter((t: any) => t.status !== 'done'))[0]
+  const overview = projectTaskOverview(tasks)
+  const tasksExpanded = document.querySelector<HTMLDetailsElement>('#project-tasks')?.open
   const helpers = { esc, rel, abs, icon }
   const active = document.activeElement as HTMLElement | null
   const focusKey = active?.getAttribute?.('data-key')
@@ -305,28 +343,35 @@ function renderProjectPage(): void {
     .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))[0]
   $('#root').innerHTML =
     renderProjectHeader({
+      id: p.id,
       name: p.name,
       spaceId: p.space || null,
       spaceName: spaceName(p.space),
       status: p.status,
       phase: p.phase || '',
-      goal: p.goal || '',
-      done: tasks.filter((t: any) => t.status === 'done').length,
+      phases: p.phases || (p.phase ? [p.phase] : []),
+      gitlabEpics: repos.some((r) => r.gitlabUrl) ? p.gitlabEpics || [] : undefined,
+      goal: state.data.gitlabReadOnly ? '' : p.goal || '',
+      done: overview.done,
       total: tasks.length,
-      next: p.next || nextTask?.title || '',
+      next: state.data.gitlabReadOnly ? '' : p.next || '',
+      taskSummary: overview.summary,
+      nextTaskHtml: overview.nextLink,
       touchedAt: lastActivity(p),
       featuresPage: featuresPageFor(p),
       gitlabUrl: p.gitlabUrl || null,
       orcaProjectId: orcaProjectFor(p) ? p.orcaProjectId : null,
       canPlan: state.orca.projects.some((o) => linkedIds.has(o.id)),
-      planAgent: agentOf(latest?.state ?? null)
+      planAgent: state.data.gitlabReadOnly ? null : agentOf(latest?.state ?? null)
     }, state.features, state.featuresLoading, helpers) +
+    projectOpenTasks(p, overview.open, tasksExpanded) +
+    (state.data.gitlabReadOnly ? `<section class="project-features"><h2>Merge requests</h2>${(p.mergeRequests || []).map((m: any) => `<p><a data-act="gitlab-open" href="${esc(m.url)}">!${esc(m.iid)} ${esc(m.title)}</a> &middot; ${esc(m.state)}</p>`).join('') || '<p>No synced merge requests.</p>'}</section>` :
     `<section class="project-features" aria-label="Features">${renderWork(projectRows(p), state.features, state.work, state.featuresLoading, helpers, {
       gitlab: repos.some((r) => r.gitlabUrl),
       orca: linkedIds.size > 0,
       starting: startingFeatures,
       resuming: resumingWorkspaces
-    })}</section>`
+    })}</section>`)
   if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true })
 }
 
@@ -407,7 +452,8 @@ async function startChosen(projectId: string, key: string, choice: string) {
 async function startFeature(projectId: string, row: Row, choice: string | null) {
   const target = row.startIn.find((c) => c.orcaProjectId === (choice ?? row.suggested))
   const place = row.workspace ? row.workspace.name : `a new workspace in ${target?.name ?? 'this project'}`
-  if (!confirm(`Start an agent on “${row.name}” in ${place}? It will read the feature’s wiki page to plan and work in GitLab.`)) return
+  if (!(await ask(`Start an agent on “${row.name}” in ${place}? It will read the feature’s wiki page to plan and work in GitLab.`, 'Start agent'))) return
+  if (startingFeatures.has(row.key)) return
   startingFeatures.add(row.key)
   render()
   try {
@@ -482,15 +528,17 @@ function renderWidget(w: WidgetId, i: number, total: number): string {
   }
 }
 
-function taskRow(t: any, opts: { showProject?: boolean } = {}): string {
+function taskRow(t: any, opts: { showProject?: boolean; showPhase?: boolean } = {}): string {
   const p = project(t.projectId)
   const bits: string[] = []
   if (opts.showProject !== false && p) bits.push(`<span class="chip"><span class="dot ${esc(p.space || '')}"></span><span>${esc(p.name)}</span></span>`)
   if (t.priority === 'high') bits.push(`<span class="pill high">High</span>`)
+  if (t.phase && opts.showPhase !== false) bits.push(`<span class="chip" title="Project phase">${esc(t.phase)}</span>`)
   if (t.gitlab) bits.push(`<span class="chip">GitLab #${esc(t.gitlab.iid)}</span>`)
   if (t.assignee && t.assignee !== 'me') bits.push(whoHtml(t.assignee))
   if (t.notes) bits.push(`<span title="${esc(t.notes)}">${esc(clip(t.notes, 60))}</span>`)
   const done = t.status === 'done'
+  if (state.data.gitlabReadOnly) return `<li class="row"><span class="dot"></span><div class="main"><a class="t" href="${esc(t.gitlab.url)}" data-act="gitlab-open">${esc(t.title)}</a><div class="meta">${bits.join('')}${t.due ? ' &middot; Due ' + esc(t.due) : ''}</div></div></li>`
   const canAgent = Boolean(p?.orcaProjectId) && !done
   return `<li class="row${done ? ' done' : ''}">
     <input type="checkbox" class="check" data-act="task-toggle" data-id="${esc(t.id)}" data-key="chk-${esc(t.id)}" ${done ? 'checked' : ''} aria-label="Mark “${esc(t.title)}” ${done ? 'not done' : 'done'}">
@@ -517,13 +565,21 @@ function renderFocus(i: number, total: number): string {
   } else {
     body = `<div class="empty"><strong>Nothing pinned yet.</strong><span>Star up to three tasks to keep them in front of you.</span></div>`
   }
-  const suggestions = open.filter((t: any) => !t.focus && t.status !== 'doing').slice(0, focus.length >= 3 ? 0 : 3 - Math.min(focus.length, 3))
+  if (state.data.gitlabReadOnly) return widgetShell('focus', i, total, focus.length, focus.length ? body : '<div class="empty">No open GitLab issues assigned to you.</div>')
+  const suggestions = open.filter((t: any) => !t.focus && t.status === 'todo').slice(0, focus.length >= 3 ? 0 : 3 - Math.min(focus.length, 3))
   if (suggestions.length)
     body += `<div class="suggest"><div class="eyebrow">Up next</div><ul class="list">${suggestions.map((t: any) => taskRow(t)).join('')}</ul></div>`
   return widgetShell('focus', i, total, focus.length, body)
 }
 
 function renderRecent(i: number, total: number): string {
+  if (state.data.gitlabReadOnly) {
+    const items = [...state.data.tasks.map((t: any) => ({...t, ref: '#' + t.gitlab.iid, url: t.gitlab.url, who: t.gitlab.updatedBy})),
+      ...state.data.projects.flatMap((p: any) => p.mergeRequests.map((m: any) => ({...m, projectId: p.id, ref: '!' + m.iid, who: m.author ? 'Author @' + m.author : ''})))]
+      .filter(inSpace).filter(t => matchesQuery(t.title)).sort((a: any,b: any) => b.updatedAt - a.updatedAt).slice(0, state.view === 'full' ? 8 : 6)
+    return widgetShell('recent', i, total, null, items.length ? '<ul class="timeline">' + items.map((t: any) =>
+      `<li class="tl">${icon('pulse',15)}<div><a class="t" data-act="gitlab-open" href="${esc(t.url)}">${esc(t.title)}</a><div class="meta">${esc(project(t.projectId)?.name)} ${esc(t.ref)} ${esc(t.who || '')}</div></div><time title="${esc(abs(t.updatedAt))}">${esc(rel(t.updatedAt))}</time></li>`).join('') + '</ul>' : '<div class="empty">No synced GitLab activity.</div>')
+  }
   const all = moments()
   const limit = state.view === 'full' ? 8 : 6
   const resume = all.find((m) => m.kind === 'session')
@@ -564,22 +620,24 @@ function renderProjects(i: number, total: number): string {
   const cards = list
     .map(({ p, at }: any) => {
       const tasks = state.data.tasks.filter((t: any) => t.projectId === p.id)
-      const done = tasks.filter((t: any) => t.status === 'done').length
-      const open = tasks.length - done
-      const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0
-      const nextTask = rankTasks(tasks.filter((t: any) => t.status !== 'done'))[0]
-      const next = p.next || nextTask?.title || ''
+      const overview = projectTaskOverview(tasks)
+      const pct = tasks.length ? Math.round((overview.done / tasks.length) * 100) : 0
+      const wiki = featuresPageFor(p)
       const linked = orcaProjectFor(p)
       const repoIds = linkedOrcaIds(p)
-      const running = state.orca.workspaces.some((w) => w.projectId && repoIds.has(w.projectId) && w.state === 'working')
+      const running = !state.data.gitlabReadOnly && state.orca.workspaces.some((w) => w.projectId && repoIds.has(w.projectId) && w.state === 'working')
+      const count = p.phases?.length || 0
+      const phaseLabel = count > 1 && p.phase ? `Phase ${p.phases.indexOf(p.phase) + 1} of ${count} · ${p.phase}` : p.phase
       return `<article class="card ${esc(p.status)}${state.projectFilter === p.id ? ' selected' : ''}">
         <div class="card-head">
-          <div><h3><button class="title-link" data-act="project-page" data-id="${esc(p.id)}" data-key="pp-${esc(p.id)}" title="Open the project page">${esc(p.name)}</button></h3><div class="phase">${p.phase ? esc(p.phase) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
+          <div><h3><button class="title-link" data-act="project-page" data-id="${esc(p.id)}" data-key="pp-${esc(p.id)}" title="Open the project page">${esc(p.name)}</button></h3><div class="phase">${phaseLabel ? esc(phaseLabel) : p.status === 'active' ? 'No phase set' : esc(p.status[0].toUpperCase() + p.status.slice(1))}${p.status !== 'active' && p.phase ? ` · ${esc(p.status)}` : ''}</div></div>
           <button class="space-tag" data-act="project-space" data-id="${esc(p.id)}" data-key="ps-${esc(p.id)}" title="Move to the other space"><span class="dot ${esc(p.space || '')}"></span>${esc(spaceName(p.space))}</button>
         </div>
         <div><div class="bar ${esc(p.space || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${esc(p.name)} progress"><i style="width:${pct}%"></i></div>
-          <div class="meta" style="margin-top:4px"><span>${done}/${tasks.length} done</span><span class="sep"></span><span>${open} open</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
-        ${next ? `<div class="next"><b>Next</b>${esc(clip(next, 90))}</div>` : ''}
+          <div class="meta" style="margin-top:4px"><span>${overview.summary}</span>${running ? '<span class="live">Agent working</span>' : ''}</div></div>
+        ${p.next && !state.data.gitlabReadOnly ? `<div class="next"><b>Milestone</b>${esc(clip(p.next, 90))}</div>` : ''}
+        ${overview.nextLink}
+        ${wiki ? `<div><a class="btn sm" data-act="wiki-open" data-key="features-${esc(p.id)}" href="${esc(wiki)}">Open project wiki</a></div>` : ''}
         ${projectRepos(p).some((r) => r.gitlabUrl) ? `<div><button class="btn sm" data-act="gitlab-sync" data-id="${esc(p.id)}" data-key="gs-${esc(p.id)}" ${syncingProjects.has(p.id) ? 'disabled' : ''}>${icon('refresh', 14)}${syncingProjects.has(p.id) ? 'Syncing…' : 'Sync GitLab issues'}</button>
           ${p.gitlabLastSyncedAt ? `<span class="meta" title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}</span>` : ''}
           ${(p.gitlabSyncFailed ?? []).map((f: any) => `<div class="meta sync-failed">Could not sync ${esc(f.url)}: ${esc(f.message)}</div>`).join('')}</div>` : ''}
@@ -597,7 +655,7 @@ function renderProjects(i: number, total: number): string {
     })
     .join('')
   const linkedIds = new Set(state.data.projects.flatMap((p: any) => [...linkedOrcaIds(p)]))
-  const fresh = state.orca.projects.filter((o) => !o.hidden && !linkedIds.has(o.id) && !state.data.ignoredOrcaProjects.includes(o.id))
+  const fresh = state.data.gitlabReadOnly ? [] : state.orca.projects.filter((o) => !o.hidden && !linkedIds.has(o.id) && !state.data.ignoredOrcaProjects.includes(o.id))
   const discover = fresh.length
     ? `<div class="discover"><div class="eyebrow">New in Orca: sort into a space</div><ul class="list">${fresh
         .map(
@@ -623,7 +681,7 @@ function renderProjects(i: number, total: number): string {
 function renderOutstanding(i: number, total: number): string {
   let tasks = rankTasks(openTasks())
   if (state.filter === 'mine') tasks = tasks.filter((t: any) => !t.assignee || t.assignee === 'me')
-  if (state.filter === 'bots') tasks = tasks.filter((t: any) => t.assignee && t.assignee !== 'me')
+  if (state.filter === 'bots') tasks = tasks.filter((t: any) => state.data.gitlabReadOnly ? t.assignee !== 'me' && t.assignee !== 'Unassigned' : t.assignee && t.assignee !== 'me')
   if (state.filter === 'blocked') tasks = tasks.filter((t: any) => t.status === 'blocked')
   if (state.projectFilter) tasks = tasks.filter((t: any) => t.projectId === state.projectFilter)
   const groups = new Map<string, any[]>()
@@ -636,7 +694,7 @@ function renderOutstanding(i: number, total: number): string {
     .map(
       (f) =>
         `<button class="btn sm ${state.filter === f ? '' : 'ghost'}" aria-pressed="${state.filter === f}" data-act="filter" data-id="${f}" data-key="f-${f}">${
-          { all: 'All', mine: 'Mine', bots: 'Bots & agents', blocked: 'Blocked' }[f]
+          { all: 'All', mine: 'Mine', bots: state.data.gitlabReadOnly ? 'Assigned to others' : 'Bots & agents', blocked: 'Blocked' }[f]
         }</button>`
     )
     .join('')
@@ -645,6 +703,12 @@ function renderOutstanding(i: number, total: number): string {
   const groupHtml = [...groups.entries()]
     .map(([pid, list]) => {
       const p = project(pid)
+      if (state.data.gitlabReadOnly) {
+        const epics = new Map<string, any[]>()
+        for (const task of list) { const group = epics.get(task.phase) || []; group.push(task); epics.set(task.phase, group) }
+        return `<details class="group" open><summary>${esc(p.name)} (${list.length})</summary>${[...epics].map(([name, members]) =>
+          `<details class="group"><summary>${esc(name || 'No epic')} (${members.length})</summary><ul class="list">${members.map(t => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul></details>`).join('')}</details>`
+      }
       return `<div class="group"><div class="group-head"><span class="dot ${esc(p?.space || '')}"></span>${esc(p ? p.name : 'No project')} <span class="n">${list.length}</span></div>
         <ul class="list">${list.map((t) => taskRow(t, { showProject: false })).join('')}</ul></div>`
     })
@@ -656,6 +720,7 @@ function renderOutstanding(i: number, total: number): string {
 
 function renderInbox(i: number, total: number): string {
   const ideas = inboxIdeas()
+  if (state.data.gitlabReadOnly) return widgetShell('inbox', i, total, ideas.length, ideas.length ? '<ul class="list">' + ideas.map((idea: any) => taskRow(idea)).join('') + '</ul>' : '<div class="empty">No open GitLab issues labeled idea or proposal.</div>')
   const body = ideas.length
     ? `<ul class="list">${ideas
         .map((idea: any) => {
@@ -742,6 +807,26 @@ async function capture() {
 // ---------------------------------------------------------------------------------------------
 // dialogs
 
+/**
+ * Asks a yes/no question in the page. Orca turns dialogs off in plugin frames, so
+ * window.confirm answers false there without showing anything.
+ */
+function ask(message: string, okLabel: string): Promise<boolean> {
+  const dlg = $<HTMLDialogElement>('#ask')
+  if (dlg.open) return Promise.resolve(false)
+  dlg.innerHTML = `<p id="ask-message">${esc(message)}</p>
+    <div class="dialog-foot"><div class="right"><button type="button" class="btn" value="cancel">Cancel</button><button type="button" class="btn primary" value="ok">${esc(okLabel)}</button></div></div>`
+  return new Promise((resolve) => {
+    let answer = false
+    dlg.querySelector('button[value="ok"]')!.addEventListener('click', () => { answer = true; dlg.close() })
+    dlg.querySelector('button[value="cancel"]')!.addEventListener('click', () => dlg.close())
+    // Escape closes the dialog too: that counts as Cancel.
+    dlg.addEventListener('close', () => resolve(answer), { once: true })
+    dlg.showModal()
+    dlg.querySelector<HTMLElement>('button[value="ok"]')?.focus()
+  })
+}
+
 function openDialog(html: string, onSubmit: (f: FormData, submitter: string) => Promise<boolean | void>) {
   const dlg = $<HTMLDialogElement>('#dlg')
   dlg.innerHTML = `<form method="dialog">${html}<div id="dialog-error" role="alert"></div></form>`
@@ -775,18 +860,21 @@ const peopleOptions = (sel: string) => state.data.people.map((p: any) => opt(p.i
 const foot = (del?: string) =>
   `<div class="dialog-foot">${del ? `<button class="btn danger" value="delete">${icon('trash', 14)}${del}</button>` : ''}<div class="right"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" value="save">Save</button></div></div>`
 
-function editTask(id: string | null, presetProject?: string) {
+function editTask(id: string | null, presetProject?: string, presetPhase = '') {
   const t = id ? state.data.tasks.find((x: any) => x.id === id) : { title: '', status: 'todo', priority: 'normal', assignee: 'me', notes: '', projectId: presetProject || null, space: null, focus: false }
   if (!t) return
+  const initialPhase = id ? t.phase || '' : presetPhase
   openDialog(
     `<h2>${id ? 'Edit task' : 'New task'}</h2>
      ${t.gitlab ? `<div class="field"><b>GitLab #${esc(t.gitlab.iid)}</b>
        <input readonly aria-label="GitLab issue URL" value="${esc(t.gitlab.url)}">
+       <span class="meta">Set the issue’s parent epic in GitLab to change its phase.</span>
        <span class="meta">${[t.gitlab.state, ...(t.gitlab.assignees || []).map((u: string) => '@' + u), t.gitlab.milestone, ...(t.gitlab.labels || []), t.due].filter(Boolean).map(esc).join(' · ')}</span>
        ${t.gitlab.description ? `<details><summary>Issue description</summary><p style="white-space:pre-wrap">${esc(t.gitlab.description)}</p></details>` : ''}</div>` : ''}
      <div class="field"><label for="f-title">Title</label><input id="f-title" name="title" required value="${esc(t.title)}"></div>
      <div class="fields-2">
        <div class="field"><label for="f-project">Project</label><select id="f-project" name="projectId">${projectOptions(t.projectId)}</select></div>
+       <div class="field"><label for="f-phase">Phase</label><select id="f-phase" name="phase"></select></div>
        <div class="field"><label for="f-space">Space (if no project)</label><select id="f-space" name="space">${spaceOptions(t.space)}</select></div>
        <div class="field"><label for="f-status">Status</label><select id="f-status" name="status">${['todo', 'doing', 'blocked', 'done'].map((s) => opt(s, STATUS_LABEL[s], t.status)).join('')}</select></div>
        <div class="field"><label for="f-priority">Priority</label><select id="f-priority" name="priority">${['high', 'normal', 'low'].map((s) => opt(s, s[0].toUpperCase() + s.slice(1), t.priority)).join('')}</select></div>
@@ -798,9 +886,12 @@ function editTask(id: string | null, presetProject?: string) {
      ${foot(id ? 'Delete' : undefined)}`,
     async (f, action) => {
       if (action === 'delete') return void (await op('deleteTask', { id }, 'Task deleted'))
+      const phase = String(f.get('phase') || '')
+      const projectId = String(f.get('projectId') || '') || null
       const patch = {
         title: String(f.get('title')),
-        projectId: String(f.get('projectId') || '') || null,
+        projectId,
+        ...((!t.gitlab || projectId !== t.gitlab.linkedProject) && (!id || phase !== initialPhase || projectId !== t.projectId) ? { phase } : {}),
         space: String(f.get('space') || '') || null,
         status: String(f.get('status')),
         priority: String(f.get('priority')),
@@ -812,6 +903,17 @@ function editTask(id: string | null, presetProject?: string) {
       else await op('addTask', { ...patch }, 'Task added')
     }
   )
+  const projectSelect = $<HTMLSelectElement>('#f-project')
+  const phaseSelect = $<HTMLSelectElement>('#f-phase')
+  const showPhases = (selected: string) => {
+    const phases: string[] = project(projectSelect.value)?.phases || []
+    phaseSelect.disabled = !phases.length || Boolean(t.gitlab && projectSelect.value === t.gitlab.linkedProject)
+    phaseSelect.innerHTML = opt('', 'Unassigned', selected) + phases.map((name) => opt(name, name, selected)).join('')
+    phaseSelect.value = phases.includes(selected) ? selected : ''
+  }
+  projectSelect.value = t.projectId || ''
+  showPhases(initialPhase)
+  projectSelect.addEventListener('change', () => showPhases(''))
 }
 
 function showProjectWiki(id: string) {
@@ -840,6 +942,13 @@ function editProject(id: string | null, preset: any = {}) {
     opt('', 'Not linked', selected || '') + free.map((o) => opt(o.id, o.name, selected)).join('') +
     (selected && !free.some((o) => o.id === selected) ? opt(selected, `${selected} (not found in Orca)`, selected) : '')
   const orcaOpts = orcaSelect(p.orcaProjectId)
+  const savedPhases: string[] = p.phases || (p.phase ? [p.phase] : [])
+  const linked = projectRepos(p).some((repo) => repo.gitlabUrl)
+  const phaseRow = (name: string, current: boolean) =>
+    `<div class="phase-row" data-original="${esc(name)}"><input name="phaseName" aria-label="Phase name" placeholder="Phase name" required value="${esc(name)}">
+       <label><input type="radio" name="currentPhase" ${current ? 'checked' : ''}> Current</label>
+       <button type="button" class="icon-btn" data-phase-up aria-label="Move phase up" title="Move phase up">${icon('up', 14)}</button>
+       <button type="button" class="btn sm ghost" data-phase-remove>Remove</button></div>`
   const repoRow = (r: { orcaProjectId?: string | null; gitlabUrl?: string | null }) =>
     `<div class="repo-row"><select name="repoOrca" aria-label="Orca project" data-value="${esc(r.orcaProjectId ?? '')}">${orcaSelect(r.orcaProjectId ?? null)}</select>
        <input type="url" name="repoGitlab" aria-label="GitLab project URL" value="${esc(r.gitlabUrl)}" placeholder="https://gitlab.com/group/project">
@@ -851,30 +960,41 @@ function editProject(id: string | null, preset: any = {}) {
        <div class="field"><label for="p-space">Space</label><select id="p-space" name="space">${spaceOptions(p.space)}</select></div>
        <div class="field"><label for="p-status">Status</label><select id="p-status" name="status">${['active', 'paused', 'done'].map((s) => opt(s, s[0].toUpperCase() + s.slice(1), p.status)).join('')}</select></div>
      </div>
-     <div class="field"><label for="p-phase">Where we are (phase)</label><input id="p-phase" name="phase" value="${esc(p.phase)}" placeholder="e.g. Discovery, Build, Beta, Launch"></div>
-     <div class="field"><label for="p-next">Next milestone</label><input id="p-next" name="next" value="${esc(p.next)}" placeholder="Leave blank to show the top open task"></div>
+     <fieldset class="repos" id="project-phases"><legend>Project phases</legend>
+       ${linked ? `<label for="p-current-epic">Current GitLab epic</label>
+         <select id="p-current-epic" name="currentEpic">${opt('', 'None selected', p.phase)}${(p.gitlabEpics || []).map((epic: any) => opt(epic.label, epic.label, p.phase)).join('')}</select>
+         <p class="meta">Create phases as group epics in GitLab, then sync the project.</p>` :
+       `<div id="phase-rows">${savedPhases.map((name) => phaseRow(name, name === p.phase)).join('')}</div>
+       <button type="button" class="btn sm" data-phase-add>Add phase</button>`}</fieldset>
+     <div class="field"><label for="p-next">Next milestone</label><input id="p-next" name="next" value="${esc(p.next)}"></div>
      <div class="field"><label for="p-goal">Goal</label><textarea id="p-goal" name="goal">${esc(p.goal)}</textarea></div>
      <div class="field"><label for="p-orca">Orca project</label><select id="p-orca" name="orcaProjectId" data-value="${esc(p.orcaProjectId ?? '')}">${orcaOpts}</select></div>
      <div class="field"><label for="p-gitlab">GitLab project URL</label><input id="p-gitlab" type="url" name="gitlabUrl" value="${esc(p.gitlabUrl)}" placeholder="https://gitlab.com/group/project"></div>
      <fieldset class="repos"><legend>More repositories</legend>
        <div id="repo-rows">${(Array.isArray(p.repos) ? p.repos : []).map(repoRow).join('')}</div>
        <button type="button" class="btn sm" data-repo-add>Add repository</button></fieldset>
-     <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues every 15 minutes while Orca is running</label>
+     <label class="meta"><input type="checkbox" name="gitlabAutoSync" ${p.gitlabAutoSync === true ? 'checked' : ''}> Sync GitLab issues and epics every 15 minutes while Orca is running</label>
      <div class="field"><label for="p-features">Wiki Features page</label><input id="p-features" type="url" name="featuresPage" value="${esc(p.featuresPage)}" placeholder="https://wiki.appitech.hevs.ch/doc/features-…"></div>
      <div class="field"><label for="p-notes">Wiki meeting notes</label><input id="p-notes" type="url" name="meetingNotes" value="${esc(p.meetingNotes)}" placeholder="https://wiki.appitech.hevs.ch/doc/…"></div>
      <div class="field"><label for="p-wiki">Pinned Appitech wiki pages (one URL per line)</label><textarea id="p-wiki" name="wikiPages" rows="3">${esc(Array.isArray(p.wikiPages) ? p.wikiPages.join('\n') : '')}</textarea></div>
      ${foot(id ? 'Delete project' : undefined)}`,
     async (f, action) => {
       if (action === 'delete') {
-        if (!confirm(`Delete "${p.name}"? Its tasks and ideas stay, without a project.`)) return true
+        if (!(await ask(`Delete "${p.name}"? Its tasks and ideas stay, without a project.`, 'Delete project'))) return true
         if (state.projectFilter === id) state.projectFilter = null
         return void (await op('deleteProject', { id }, 'Project deleted'))
       }
+      const phases = f.getAll('phaseName').map((name) => String(name).trim())
+      const origins = Array.from(form.querySelectorAll<HTMLElement>('.phase-row'), (row) => row.dataset.original || null)
+      const planEdited = !linked && (JSON.stringify(phases) !== JSON.stringify(savedPhases) || origins.some((name, i) => name !== phases[i]))
+      const currentRow = form.querySelector('input[name=currentPhase]:checked')?.closest('.phase-row')
+      const phase = linked ? String(f.get('currentEpic') || '') : currentRow?.querySelector<HTMLInputElement>('[name=phaseName]')?.value.trim() || ''
       const patch = {
         name: String(f.get('name')).trim(),
         space: String(f.get('space') || '') || null,
         status: String(f.get('status')),
-        phase: String(f.get('phase') || ''),
+        ...(planEdited ? { phases, phase, ...(id ? { phaseEdit: { before: savedPhases, origins } } : {}) } : {}),
+        ...(phase !== p.phase ? { phase } : {}),
         next: String(f.get('next') || ''),
         goal: String(f.get('goal') || ''),
         orcaProjectId: String(f.get('orcaProjectId') || '') || null,
@@ -896,6 +1016,25 @@ function editProject(id: string | null, preset: any = {}) {
   for (const select of form.querySelectorAll<HTMLSelectElement>('select[data-value]')) select.value = select.dataset.value!
   form.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
+    const rows = form.querySelector<HTMLElement>('#phase-rows')!
+    if (target.closest('[data-phase-add]')) {
+      rows.insertAdjacentHTML('beforeend', phaseRow('', !rows.children.length))
+      rows.lastElementChild?.querySelector<HTMLInputElement>('[name=phaseName]')?.focus()
+      return
+    }
+    const row = target.closest<HTMLElement>('.phase-row')
+    if (row && target.closest('[data-phase-up]')) {
+      if (row.previousElementSibling) rows.insertBefore(row, row.previousElementSibling)
+      return
+    }
+    if (row && target.closest('[data-phase-remove]')) {
+      const wasCurrent = Boolean(row.querySelector('input:checked'))
+      const next = row.nextElementSibling || row.previousElementSibling
+      row.remove()
+      const radio = next?.querySelector<HTMLInputElement>('input[type=radio]')
+      if (wasCurrent && radio) radio.checked = true
+      return
+    }
     if (target.closest('[data-repo-add]')) {
       e.preventDefault()
       const row = document.createElement('div')
@@ -965,13 +1104,23 @@ async function moveWidget(w: WidgetId, dir: -1 | 1) {
 async function onAction(el: HTMLElement) {
   const act = el.dataset.act!
   const id = el.dataset.id!
+  if (act === 'gitlab-open' || (state.data?.gitlabReadOnly && act === 'external-link')) {
+    const href = el.getAttribute('href')
+    if (href) await request('dash.openGitlab', {url: href})
+    return
+  }
+  if (act === 'task-edit' && state.data?.gitlabReadOnly) {
+    const url = state.data.tasks.find((t: any) => t.id === id)?.gitlab.url
+    if (url) await request('dash.openGitlab', {url})
+    return
+  }
   switch (act) {
     case 'space':
       state.projectFilter = null
       return op('setPrefs', { view: state.view, space: id })
     case 'refresh':
       await load()
-      return toast('Up to date')
+      return toast('Dashboard refreshed')
     case 'customize':
       state.customize = !state.customize
       return render()
@@ -995,11 +1144,11 @@ async function onAction(el: HTMLElement) {
     case 'task-edit':
       return editTask(id)
     case 'task-new':
-      return editTask(null, id)
+      return editTask(null, id, el.dataset.phase)
     case 'task-agent': {
       const t = state.data.tasks.find((x: any) => x.id === id)
       const review = [t.gitlab?.description, t.notes].filter(Boolean).join('\n\n')
-      if (!confirm(`Start an agent on “${t.title}” in this project’s latest Orca workspace?${review ? `\n\nReview task details:\n${review}` : ''}`)) return
+      if (!(await ask(`Start an agent on “${t.title}” in this project’s latest Orca workspace?${review ? `\n\nReview task details:\n${review}` : ''}`, 'Start agent'))) return
       const r = await request('dash.sendToAgent', { taskId: id })
       toast(r.message || (r.started ? 'Agent started. It will update the dashboard as it goes.' : 'Could not start an agent'))
       return
@@ -1014,6 +1163,9 @@ async function onAction(el: HTMLElement) {
       return editProject(null)
     case 'project-edit':
       return editProject(id)
+    case 'phases-edit':
+      editProject(id)
+      return document.querySelector<HTMLElement>('#project-phases select, #project-phases input, #project-phases [data-phase-add]')?.focus()
     case 'project-wiki':
       return showProjectWiki(id)
     case 'project-page': {
@@ -1022,6 +1174,7 @@ async function onAction(el: HTMLElement) {
       return
     }
     case 'features-refresh':
+      if (state.data.gitlabReadOnly) { await request('dash.syncGitlab', { projectId: state.projectId }); return load() }
       return loadFeatures()
     case 'feature-start': {
       const p = project(state.projectId)
@@ -1034,7 +1187,8 @@ async function onAction(el: HTMLElement) {
     case 'agent-resume': {
       if (resumingWorkspaces.has(id)) return
       const name = state.orca.workspaces.find((w) => w.id === id)?.name || id
-      if (!confirm(`Resume the last agent session in ${name}?`)) return
+      if (!(await ask(`Resume the last agent session in ${name}?`, 'Resume'))) return
+      if (resumingWorkspaces.has(id)) return
       resumingWorkspaces.add(id)
       render()
       try {
@@ -1048,7 +1202,7 @@ async function onAction(el: HTMLElement) {
     }
     case 'features-plan': {
       if (!state.projectId) return
-      if (!confirm('Start an agent to turn this project’s wiki meeting notes into features? It lists its proposed changes and waits for your go-ahead before writing to the wiki.')) return
+      if (!(await ask('Start an agent to turn this project’s wiki meeting notes into features? It lists its proposed changes and waits for your go-ahead before writing to the wiki.', 'Start agent'))) return
       const r = await request('dash.planFeatures', { projectId: state.projectId })
       toast(r.message || (r.started ? 'Planning agent started.' : 'Could not start the planning agent'))
       return
@@ -1139,6 +1293,7 @@ function scheduleReload() {
 export function start(view: View, opts: { projectId?: string } = {}): () => void {
   const controller = new AbortController()
   const { signal } = controller
+  gitlabQuery = ''
   state.data = null
   state.file = ''
   state.error = ''
@@ -1158,7 +1313,7 @@ export function start(view: View, opts: { projectId?: string } = {}): () => void
   const style = document.createElement('style')
   style.textContent = css
   document.head.append(style)
-  document.body.innerHTML = `<div class="shell"><header class="top" id="top"></header><div id="capture"></div><main id="root" class="grid" tabindex="-1"></main></div><dialog id="dlg" aria-label="Edit"></dialog><div id="toast" aria-live="polite"></div>`
+  document.body.innerHTML = `<div class="shell"><header class="top" id="top"></header><div id="capture"></div><main id="root" class="grid" tabindex="-1"></main></div><dialog id="dlg" aria-label="Edit"></dialog><dialog id="ask" aria-labelledby="ask-message"></dialog><div id="toast" aria-live="polite"></div>`
   if (view === 'project') $('#capture').remove()
   else buildCapture()
   render()
@@ -1220,8 +1375,7 @@ export function start(view: View, opts: { projectId?: string } = {}): () => void
   const clock = setInterval(() => {
     if (!document.hidden && state.data) render()
   }, 60_000)
-  void load()
-  if (view === 'project') void loadFeatures()
+  void load().then(() => { if (view === 'project' && !state.data?.gitlabReadOnly) void loadFeatures() })
   return () => {
     controller.abort()
     dataEvents.dispose()

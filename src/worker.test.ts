@@ -128,6 +128,7 @@ test('automatic GitLab sync polls only opted-in, overdue projects and retries a 
   globalThis.fetch = async (url) => {
     const endpoint = new URL(String(url))
     if (endpoint.pathname.endsWith('/user')) return Response.json({ username: 'test' })
+    if (/\/(epics|merge_requests)$/.test(endpoint.pathname)) return Response.json([])
     visits.push(decodeURIComponent(endpoint.pathname).split('/').at(-2)!)
     return endpoint.pathname.includes('failing') ? new Response(null, { status: 503 }) : Response.json([])
   }
@@ -166,6 +167,7 @@ test('auto-sync runs for a project whose only GitLab URL is an additional reposi
   globalThis.fetch = async (url) => {
     const endpoint = new URL(String(url))
     if (endpoint.pathname.endsWith('/user')) return Response.json({ username: 'test' })
+    if (/\/(epics|merge_requests)$/.test(endpoint.pathname)) return Response.json([])
     visits.push(decodeURIComponent(endpoint.pathname).split('/').at(-2)!)
     return Response.json([])
   }

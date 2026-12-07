@@ -27,6 +27,8 @@ type AppOpts = {
   work?: any
   /** Answers a request before the defaults; return undefined to fall through. */
   respond?: (name: string, input: any) => any
+  /** Leave the question dialog open for the test to answer itself. */
+  manualAsk?: boolean
 }
 
 async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: AppOpts = {}) {
@@ -41,7 +43,8 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: AppOpt
   const globals: Record<string, any> = {
     window: win, document: win.document, CSS: win.CSS, FormData: win.FormData,
     AbortController: win.AbortController, matchMedia: win.matchMedia.bind(win),
-    confirm: (message: string) => { confirms.push(message); return confirmAnswer },
+    // Orca turns dialogs off in plugin frames: window.confirm always answers false there.
+    confirm: () => false,
     orca: { host: { call: async (name: string, input: any) => { requests.push({ name, input }); return { opened: true } } }, plugin: {
       on: (name: string, fn: (payload: any) => void) => { (handlers[name] ??= []).push(fn); return { dispose() {} } },
       request: async (name: string, input: any) => {
@@ -64,6 +67,14 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: AppOpt
     } }
   }
   for (const k of keys) Object.defineProperty(globalThis, k, { configurable: true, writable: true, value: globals[k] })
+  // Answers the app's own question dialog the way a person would, a moment after it opens.
+  const showModal = win.HTMLDialogElement.prototype.showModal
+  win.HTMLDialogElement.prototype.showModal = function (this: any) {
+    showModal.call(this)
+    if (this.id !== 'ask' || opts.manualAsk) return
+    confirms.push(this.querySelector('#ask-message').textContent)
+    queueMicrotask(() => this.querySelector(`button[value="${confirmAnswer ? 'ok' : 'cancel'}"]`).click())
+  }
   const dispose = start(opts.view ?? 'full', opts.projectId ? { projectId: opts.projectId } : undefined)
   try {
     await tick()
@@ -75,6 +86,8 @@ async function withApp(data: any, run: (ctx: any) => Promise<void>, opts: AppOpt
     })
   } finally {
     dispose()
+    // Dialog classes are shared between windows: put the real showModal back for the next test.
+    win.HTMLDialogElement.prototype.showModal = showModal
     await win.happyDOM.close()
     keys.forEach((k, i) => saved[i] ? Object.defineProperty(globalThis, k, saved[i]!) : Reflect.deleteProperty(globalThis, k))
   }
@@ -254,6 +267,32 @@ test('checkbox completion renders immediately and keyboard shortcut focuses capt
   })
 })
 
+test('hand to an agent asks in the page, because Orca answers no to window.confirm', async () => {
+  const d = store.emptyData()
+  const p = store.ops.addProject(d, { name: 'Portal', orcaProjectId: 'repo:1' })
+  const t = store.ops.addTask(d, { title: 'Fix <login>', projectId: p.id, notes: 'line one\nline two' })
+  const sent = (requests: any[]) => requests.filter((r: any) => r.name === 'dash.sendToAgent').map((r: any) => r.input)
+  await withApp(d, async ({ document, requests }: any) => {
+    const ask = document.querySelector('#ask')
+    document.querySelector('[data-act=task-agent]').click()
+    await tick()
+    assert.equal(ask.open, true)
+    assert.match(ask.querySelector('#ask-message').textContent, /Start an agent on “Fix <login>”[\s\S]*line one\nline two/)
+    assert.equal(ask.querySelector('#ask-message').children.length, 0)
+    assert.deepEqual(sent(requests), [])
+    ask.querySelector('button[value="cancel"]').click()
+    await tick()
+    assert.equal(ask.open, false)
+    assert.deepEqual(sent(requests), [])
+    document.querySelector('[data-act=task-agent]').click()
+    await tick()
+    ask.querySelector('button[value="ok"]').click()
+    await tick()
+    assert.equal(ask.open, false)
+    assert.deepEqual(sent(requests), [{ taskId: t.id }])
+  }, { manualAsk: true, orca: { projects: [{ id: 'repo:1', name: 'portal', kind: 'git', path: '/code/portal' }], workspaces: [], sessions: [], errors: [] } })
+})
+
 const featuresFixture = fs.readFileSync(new URL('./fixtures/features-page.md', import.meta.url), 'utf8')
 const featuresPage = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
 const featuresResult = (extra: any = {}) => ({ page: featuresPage, title: 'Features', groups: parseFeatures(featuresFixture), fetchedAt: Date.now() - 60_000, stale: false, error: null, needsToken: false, ...extra })
@@ -301,9 +340,127 @@ const submitDialog = (document: any, win: any) => {
 
 function demoProject(extra: any = {}) {
   const d = store.emptyData()
-  const p = store.ops.addProject(d, { name: 'Demo', phase: 'Build', goal: 'Ship the first room', featuresPage, gitlabUrl: GL, orcaProjectId: 'repo:1', ...extra })
+  const p = store.ops.addProject(d, { name: 'Demo', goal: 'Ship the first room', featuresPage, gitlabUrl: GL, orcaProjectId: 'repo:1', ...extra })
+  if (p.gitlabUrl) {
+    p.gitlabEpics = [{ key: 'gitlab.com/123', title: 'Build', label: 'Build', url: 'https://gitlab.com/groups/example/-/epics/1' }]
+    p.phase = 'Build'
+    p.phases = ['Build']
+  }
   return { d, p }
 }
+
+test('project phase editor adds, renames, reorders and removes phases while keeping the current marker', async () => {
+  const { d, p } = demoProject({ gitlabUrl: null, phase: 'Build' })
+  const task = store.ops.addTask(d, { title: 'Build mockup', projectId: p.id, phase: 'Build' })
+  await withApp(d, async ({ document, win }) => {
+    const open = () => document.querySelector('[data-act=phases-edit]').click()
+    const rows = () => [...document.querySelectorAll('.phase-row')]
+    const save = async () => {
+      const form = document.querySelector('#dlg form')
+      form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+      await tick()
+    }
+    open()
+    document.querySelector('[data-phase-add]').click()
+    rows()[1].querySelector('[name=phaseName]').value = 'Test & review'
+    rows()[1].querySelector('input[type=radio]').click()
+    rows()[1].querySelector('[data-phase-up]').click()
+    rows()[1].querySelector('[name=phaseName]').value = 'Build again'
+    await save()
+    assert.deepEqual(p.phases, ['Test & review', 'Build again'])
+    assert.equal(task.phase, 'Build again')
+    assert.equal(p.phase, 'Test & review')
+    assert.ok(document.querySelector('.phase-plan [aria-current=step]').textContent.includes(p.phase))
+    open()
+    rows()[0].querySelector('[data-phase-remove]').click()
+    await save()
+    assert.equal(p.phase, 'Build again')
+    open()
+    rows()[0].querySelector('[data-phase-remove]').click()
+    await save()
+    assert.deepEqual(p.phases, [])
+    assert.equal(task.phase, '')
+    assert.equal(p.phase, '')
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('linked projects open epic links and choose the current epic without editing its title', async () => {
+  const { d, p } = demoProject()
+  await withApp(d, async ({ document, win, requests }) => {
+    document.querySelector('.phase-plan a').click()
+    await tick()
+    assert.ok(requests.some((r: any) => r.name === 'shell.openExternal' && r.input.url === p.gitlabEpics[0].url))
+    document.querySelector('[data-act=phases-edit]').click()
+    assert.equal(document.querySelector('[data-phase-add]'), null)
+    const select = document.querySelector('#p-current-epic')
+    assert.equal(select.value, 'Build')
+    select.value = ''
+    submitDialog(document, win)
+    await tick()
+    assert.equal(p.phase, '')
+    assert.deepEqual(p.phases, ['Build'])
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('create a task in a phase, reassign it, and select a phase in another project', async () => {
+  const { d, p } = demoProject({ gitlabUrl: null, phase: 'Build', phases: ['Build', 'User testing'] })
+  const other = store.ops.addProject(d, { name: 'Other', phase: 'Release' })
+  await withApp(d, async ({ document, win }) => {
+    const save = async () => {
+      const form = document.querySelector('#dlg form')
+      form.dispatchEvent(new win.SubmitEvent('submit', { bubbles: true, cancelable: true, submitter: form.querySelector('[value=save]') }))
+      await tick()
+    }
+    document.querySelector('[data-act=task-new][data-phase="User testing"]').click()
+    assert.equal(document.querySelector('#f-phase').value, 'User testing')
+    document.querySelector('#f-title').value = 'Interview'
+    await save()
+    const t = d.tasks[0]
+    assert.equal(t.phase, 'User testing')
+    const row = () => document.querySelector(`#project-tasks [data-act=task-edit][data-id="${t.id}"]`)
+    row().click()
+    document.querySelector('#f-phase').value = 'Build'
+    await save()
+    assert.match(row().closest('.group').querySelector('.group-head').textContent, /Build \(1\)/)
+    row().click()
+    const select = document.querySelector('#f-project')
+    select.value = other.id
+    select.dispatchEvent(new win.Event('change', { bubbles: true }))
+    assert.deepEqual([...document.querySelector('#f-phase').options].map((o: any) => o.value), ['', 'Release'])
+    document.querySelector('#f-phase').value = 'Release'
+    await save()
+    assert.equal(t.projectId, other.id)
+    assert.equal(t.phase, 'Release')
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('project cards open the linked wiki and suggest actionable work within each project', async () => {
+  const { d, p } = demoProject({ next: 'Pilot release' })
+  const blocked = store.ops.addTask(d, { title: 'Wait for hardware', projectId: p.id, status: 'blocked', focus: true })
+  const ready = store.ops.addTask(d, { title: 'Check export', projectId: p.id, status: 'todo' })
+  const other = store.ops.addProject(d, { name: 'Other project' })
+  store.ops.addTask(d, { title: 'Finished', projectId: other.id, status: 'done' })
+  await withApp(d, async ({ document, requests }) => {
+    const card = document.querySelector(`[data-act=project-page][data-id="${p.id}"]`).closest('.card')
+    assert.ok(card.textContent.includes('1 to do · 0 in progress · 1 blocked · 0/2 done'))
+    assert.ok(card.textContent.includes('Pilot release'))
+    assert.equal(card.querySelector('[data-act=task-edit]').dataset.id, ready.id)
+    assert.equal(document.querySelectorAll('.card [data-act=task-edit]').length, 1)
+    card.querySelector('[data-act=wiki-open]').click()
+    await tick()
+    assert.equal(requests.find((r: any) => r.name === 'dash.openWiki').input.url, featuresPage)
+  })
+  await withApp(d, async ({ document }) => {
+    const list = document.querySelector('#project-tasks')
+    list.open = true
+    list.querySelector(`[data-act=task-focus][data-id="${ready.id}"]`).click()
+    await tick()
+    assert.ok(document.querySelector('#project-tasks').open)
+    assert.ok(d.tasks.find((t: any) => t.id === ready.id).focus)
+    assert.ok(document.querySelector(`#project-tasks [data-act=task-edit][data-id="${blocked.id}"]`))
+    assert.equal(document.querySelectorAll('#project-tasks .row').length, 2)
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
 
 test('project page rows show workspace, merge request, issue and agent', async () => {
   const { d, p } = demoProject()
