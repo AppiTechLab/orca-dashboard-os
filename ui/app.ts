@@ -320,7 +320,7 @@ function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined): s
        <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
        ${tasks.length ? list(tasks) : ''}</section>`).join('') : list(open)
   // A card like the dashboard's widgets, which folds away like before.
-  return `<details id="project-tasks" class="widget w-tasks" style="--i:0"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
+  return `<details id="project-tasks" class="widget w-tasks" style="--i:1"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
 }
 
 /** A full-width card on the project page, built like the dashboard's widgets. */
@@ -329,6 +329,35 @@ function pageWidget(id: string, title: string, iconName: string, i: number, coun
     <div class="w-head"><h2 class="w-title" id="h-${id}">${icon(iconName, 14)}${esc(title)}${count !== null ? ` <span class="n">${count}</span>` : ''}</h2></div>
     ${body}
   </section>`
+}
+
+const DAY = 24 * 60 * 60 * 1000
+
+type RecentWork = { at: number; title: string; url: string; ref: string; who: string; kind: 'issue' | 'merge' }
+
+/** Issues of the project closed and its merge requests merged in the 24 hours before `now`, newest first. */
+function recentWork(p: any, now: number): RecentWork[] {
+  const inWindow = (at: unknown): at is number => typeof at === 'number' && at > now - DAY && at <= now
+  const issues = state.data.tasks
+    .filter((t: any) => t.projectId === p.id && t.status === 'done' && t.gitlab?.url && inWindow(t.doneAt))
+    .map((t: any): RecentWork => ({ at: t.doneAt, title: t.title, url: t.gitlab.url, ref: '#' + t.gitlab.iid, who: t.closedBy ? 'closed by @' + t.closedBy : 'closed', kind: 'issue' }))
+  const merged = (p.mergeRequests || [])
+    .filter((m: any) => m.state === 'merged' && inWindow(m.mergedAt))
+    .map((m: any): RecentWork => ({ at: m.mergedAt, title: m.title, url: m.url, ref: '!' + m.iid, who: m.mergedBy ? 'merged by @' + m.mergedBy : 'merged', kind: 'merge' }))
+  return [...issues, ...merged].sort((a, b) => b.at - a.at)
+}
+
+/** The project page's Last worked on card: what to check from the last 24 hours. */
+function recentWorkCard(p: any, i: number): string {
+  const items = recentWork(p, Date.now())
+  const synced = p.gitlabLastSyncedAt ? ` <span title="${esc(abs(p.gitlabLastSyncedAt))}">Last synced ${esc(rel(p.gitlabLastSyncedAt))}.</span>` : ''
+  const body = items.length
+    ? `<ul class="timeline">${items.map((w) =>
+      `<li class="tl"><span class="ico done">${icon(w.kind === 'issue' ? 'check' : 'pulse', 15)}</span>
+        <div><a class="t" data-act="gitlab-open" href="${esc(w.url)}">${esc(w.title)}</a><div class="meta"><span>${esc(w.ref)}</span><span class="sep"></span><span>${esc(w.who)}</span></div></div>
+        <time title="${esc(abs(w.at))}">${esc(rel(w.at))}</time></li>`).join('')}</ul>`
+    : `<div class="empty"><span>Nothing closed or merged in the last 24 hours.${synced}</span></div>`
+  return pageWidget('recent', 'Last worked on', 'clock', i, items.length, body)
 }
 
 function mergeRequestList(p: any): string {
@@ -384,10 +413,11 @@ function renderProjectPage(): void {
     }, state.features, state.featuresLoading, helpers)
   const rows = projectRows(p)
   $('#root').innerHTML =
+    recentWorkCard(p, 0) +
     projectOpenTasks(p, overview.open, tasksExpanded) +
     (state.data.gitlabReadOnly
-      ? pageWidget('merge-requests', 'Merge requests', 'pulse', 1, (p.mergeRequests || []).length, mergeRequestList(p))
-      : pageWidget('features', 'Features', 'layers', 1, rows.reduce((n, g) => n + g.rows.length, 0),
+      ? pageWidget('merge-requests', 'Merge requests', 'pulse', 2, (p.mergeRequests || []).length, mergeRequestList(p))
+      : pageWidget('features', 'Features', 'layers', 2, rows.reduce((n, g) => n + g.rows.length, 0),
         `<div class="project-features">${renderWork(rows, state.features, state.work, state.featuresLoading, helpers, {
           gitlab: repos.some((r) => r.gitlabUrl),
           orca: linkedIds.size > 0,

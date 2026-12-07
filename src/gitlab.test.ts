@@ -243,3 +243,21 @@ test('a merge request web_url on another host is replaced', async () => {
     async () => Response.json([mr(7, { web_url: 'https://evil.example/x' })]))
   assert.equal(rows[0].url, 'https://gitlab.com/example/app/-/merge_requests/7')
 })
+
+test('sync keeps who closed an issue', async () => {
+  const { dir, projectId } = setup()
+  const closed = { ...issue, state: 'closed', closed_at: '2026-01-01T11:00:00Z', closed_by: { username: 'bob' } }
+  await syncGitlab(dir, projectId, async (input) => /\/(epics|merge_requests)$/.test(new URL(String(input)).pathname) ? page([]) : page([closed]))
+  assert.equal(store.read(dir).tasks[0].gitlab.closedBy, 'bob')
+})
+
+test('merge requests keep when and by whom they were merged', async () => {
+  const rows = await fetchMergeRequests('https://gitlab.com/example/app', async () => Response.json([
+    mr(9, { state: 'merged', merged_at: '2026-02-02T09:00:00Z', merged_by: { username: 'carol' } }),
+    mr(8, { state: 'merged', merge_user: { username: 'dan' } })
+  ]))
+  assert.equal(rows[0].mergedAt, Date.parse('2026-02-02T09:00:00Z'))
+  assert.equal(rows[0].mergedBy, 'carol')
+  assert.equal(rows[1].mergedBy, 'dan')
+  assert.ok(!('mergedAt' in rows[1]))
+})

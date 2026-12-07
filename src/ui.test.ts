@@ -474,7 +474,7 @@ test('project page uses the full dashboard frame: header on top, sections as car
     assert.ok(document.querySelector('#project-tasks').matches('.widget'))
     assert.ok(document.querySelector('.widget.w-features table.features'))
     const rows = document.querySelectorAll('table.features tbody tr').length
-    assert.deepEqual([...document.querySelectorAll('#root .w-title')].map((h: any) => h.textContent.replace(/\s+/g, ' ').trim()), ['Open tasks 1', `Features ${rows}`])
+    assert.deepEqual([...document.querySelectorAll('#root .w-title')].map((h: any) => h.textContent.replace(/\s+/g, ' ').trim()), ['Last worked on 0', 'Open tasks 1', `Features ${rows}`])
   }, { view: 'project', projectId: p.id, features: featuresResult() })
 
   p.gitlabMergeRequests = { [GL]: [{ iid: 7, title: 'Add rooms', url: GL + '/-/merge_requests/7', state: 'opened', updatedAt: 1 }] }
@@ -483,6 +483,50 @@ test('project page uses the full dashboard frame: header on top, sections as car
     const card = document.querySelector('.widget.w-merge-requests')
     assert.ok(card, 'merge requests in a card, not loose paragraphs')
     assert.ok(card.querySelector('.list .row a.t[data-act=gitlab-open]').textContent.includes('!7 Add rooms'))
+  }, { view: 'project', projectId: p.id })
+})
+
+test('project page lists the work closed or merged in the last 24 hours', async () => {
+  const { d, p } = demoProject()
+  const hour = 60 * 60 * 1000
+  const now = Date.now()
+  const issueTask = (iid: number, title: string, state: string, doneAt: number | null, closedBy?: string) => {
+    const t = store.ops.addTask(d, { title, projectId: p.id, status: state === 'closed' ? 'done' : 'todo' })
+    t.doneAt = doneAt
+    t.gitlab = { linkedProject: p.id, id: iid, iid, url: `${GL}/-/issues/${iid}`, state, updatedAt: now - hour, title, assignee: 'me', ...(closedBy ? { closedBy } : {}) }
+  }
+  issueTask(1, 'Closed issue', 'closed', now - hour, 'bob')
+  issueTask(2, 'Old closed issue', 'closed', now - 25 * hour)
+  issueTask(3, 'Still open', 'opened', null)
+  const change = (iid: number, title: string, state: string, extra: any = {}) =>
+    ({ iid, title, state, draft: false, url: `${GL}/-/merge_requests/${iid}`, sourceBranch: 'b' + iid, updatedAt: now - hour, repoUrl: GL, ...extra })
+  p.gitlabMergeRequests = { [GL]: [
+    change(7, 'Merged change', 'merged', { mergedAt: now - 2 * hour, mergedBy: 'carol' }),
+    change(8, 'Open change', 'opened'),
+    change(9, 'Merged before this change', 'merged')
+  ] }
+  p.gitlabLastSyncedAt = now - hour
+  await withApp(gitlabView(d), async ({ document }: any) => {
+    await tick()
+    const card = document.querySelector('#root .widget.w-recent')
+    assert.ok(card, 'a Last worked on card')
+    assert.ok(document.querySelector('#root .widget') === card, 'first card under the header')
+    assert.equal(card.querySelector('.w-title').textContent.replace(/\s+/g, ' ').trim(), 'Last worked on 2')
+    const lines = [...card.querySelectorAll('.tl')] as any[]
+    assert.deepEqual(lines.map((l) => l.querySelector('a.t').textContent), ['Closed issue', 'Merged change'])
+    assert.equal(lines[0].querySelector('a.t[data-act=gitlab-open]').getAttribute('href'), `${GL}/-/issues/1`)
+    assert.equal(lines[1].querySelector('a.t[data-act=gitlab-open]').getAttribute('href'), `${GL}/-/merge_requests/7`)
+    assert.ok(lines[0].textContent.includes('#1') && lines[0].textContent.includes('closed by @bob'))
+    assert.ok(lines[1].textContent.includes('!7') && lines[1].textContent.includes('merged by @carol'))
+  }, { view: 'project', projectId: p.id })
+
+  for (const t of d.tasks) t.doneAt = t.doneAt ? now - 30 * hour : null
+  p.gitlabMergeRequests[GL][0].mergedAt = now - 30 * hour
+  await withApp(gitlabView(d), async ({ document }: any) => {
+    await tick()
+    const text = document.querySelector('#root .widget.w-recent').textContent
+    assert.ok(text.includes('Nothing closed or merged in the last 24 hours.'))
+    assert.ok(text.includes('Last synced'))
   }, { view: 'project', projectId: p.id })
 })
 
