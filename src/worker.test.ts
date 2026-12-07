@@ -456,6 +456,28 @@ test('dash.openProject writes the launcher and opens it in the data folder works
   await worker.deactivate()
 })
 
+test('dash.openProject opens the page in the project’s own workspace so Orca’s sidebar shows the project', async () => {
+  const dir = tempDir()
+  const repo = tempDir()
+  fs.mkdirSync(path.join(repo, '.git'))
+  const data = { ...orcaResults['workspace.list'].workspaces[0], id: 'data', projectId: 'folder:dash', path: dir }
+  const older = { ...orcaResults['workspace.list'].workspaces[0], id: 'old', path: repo, status: { ...orcaResults['workspace.list'].workspaces[0].status, lastActivityAt: 10 } }
+  const latest = { ...older, id: 'latest', status: { ...older.status, lastActivityAt: 99 } }
+  const remote = { ...latest, id: 'remote', hostId: 'ssh:box', status: { ...older.status, lastActivityAt: 500 } }
+  const host = mockHost({ settings: { dataDir: dir }, results: { ...orcaResults, 'workspace.list': { workspaces: [data, older, latest, remote], truncated: false }, 'editor.open': { opened: true }, 'workspace.open': { opened: true } } })
+  const worker = await mountWorker(main, { host })
+  const { result: p } = store.apply(dir, 'addProject', { name: 'Client Portal', orcaProjectId: 'repo:1' })
+  const r: any = await worker.request('dash.openProject', { projectId: p.id })
+  assert.equal(r.opened, true)
+  const open: any = host.calls.find((c) => c.method === 'editor.open')?.params
+  assert.equal(open.workspaceId, 'latest')
+  assert.match(open.path, /^\.orca\/client-portal-[a-z0-9]{6}\.orcadash$/)
+  assert.equal(store.projectIdFromLauncher(fs.readFileSync(path.join(repo, open.path), 'utf8')), p.id)
+  assert.equal((host.calls.filter((c) => c.method === 'workspace.open').at(-1)?.params as any).workspaceId, 'latest')
+  assert.match(fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8'), /^\/\.orca\/\*\.orcadash$/m)
+  await worker.deactivate()
+})
+
 test('dash.projectFeatures returns the parsed rows without the token', async () => {
   const dir = tempDir()
   const host = mockHost({ settings: { dataDir: dir }, results: orcaResults })

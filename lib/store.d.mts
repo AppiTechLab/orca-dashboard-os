@@ -18,4 +18,5 @@ export function findProject(data: any, ref: string): any
 export function findSpace(data: any, ref: string): string | null
 export function emptyData(): any
 export function ensureProjectLauncher(dir: string | undefined, project: { id: string; name: string }): string
+export function ensureWorkspaceLauncher(root: string, project: { id: string; name: string }): string
 export function projectIdFromLauncher(text: unknown): string | null
