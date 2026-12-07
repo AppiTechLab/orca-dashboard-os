@@ -474,7 +474,7 @@ test('project page uses the full dashboard frame: header on top, sections as car
     assert.ok(document.querySelector('#project-tasks').matches('.widget'))
     assert.ok(document.querySelector('.widget.w-features table.features'))
     const rows = document.querySelectorAll('table.features tbody tr').length
-    assert.deepEqual([...document.querySelectorAll('#root .w-title')].map((h: any) => h.textContent.replace(/\s+/g, ' ').trim()), ['Last worked on 0', 'Open tasks 1', `Features ${rows}`])
+    assert.deepEqual([...document.querySelectorAll('#root .w-title')].map((h: any) => h.textContent.replace(/\s+/g, ' ').trim()), ['Focus 0', 'Last worked on 0', 'Open tasks 1', `Features ${rows}`])
   }, { view: 'project', projectId: p.id, features: featuresResult() })
 
   p.gitlabMergeRequests = { [GL]: [{ iid: 7, title: 'Add rooms', url: GL + '/-/merge_requests/7', state: 'opened', updatedAt: 1 }] }
@@ -510,7 +510,7 @@ test('project page lists the work closed or merged in the last 24 hours', async 
     await tick()
     const card = document.querySelector('#root .widget.w-recent')
     assert.ok(card, 'a Last worked on card')
-    assert.ok(document.querySelector('#root .widget') === card, 'first card under the header')
+    assert.ok(document.querySelector('#root .widget.w-focus + .widget') === card, 'right after the Focus card')
     assert.equal(card.querySelector('.w-title').textContent.replace(/\s+/g, ' ').trim(), 'Last worked on 2')
     const lines = [...card.querySelectorAll('.tl')] as any[]
     assert.deepEqual(lines.map((l) => l.querySelector('a.t').textContent), ['Closed issue', 'Merged change'])
@@ -527,6 +527,36 @@ test('project page lists the work closed or merged in the last 24 hours', async 
     const text = document.querySelector('#root .widget.w-recent').textContent
     assert.ok(text.includes('Nothing closed or merged in the last 24 hours.'))
     assert.ok(text.includes('Last synced'))
+  }, { view: 'project', projectId: p.id })
+})
+
+test("project page Focus lists the project's open issues assigned to me, soonest due first", async () => {
+  const { d, p } = demoProject()
+  const other = store.ops.addProject(d, { name: 'Other', gitlabUrl: GL_API })
+  const issue = (project: any, iid: number, title: string, assignee: string, extra: any = {}) => {
+    const t = store.ops.addTask(d, { title, projectId: project.id, status: extra.state === 'closed' ? 'done' : 'todo' })
+    t.gitlab = { linkedProject: project.id, id: iid, iid, url: `${project.gitlabUrl}/-/issues/${iid}`, state: 'opened', updatedAt: 1, title, assignee, due: null, ...extra }
+  }
+  issue(p, 1, 'Later', 'me', { due: '2026-12-20' })
+  issue(p, 2, 'Sooner', 'me', { due: '2026-12-10' })
+  issue(p, 3, "Bob's", '@bob')
+  issue(p, 4, 'Closed mine', 'me', { state: 'closed' })
+  issue(other, 5, 'Other project mine', 'me')
+  await withApp(gitlabView(d), async ({ document }: any) => {
+    await tick()
+    const card = document.querySelector('#root .widget')
+    assert.ok(card.matches('.w-focus'), 'Focus is the first card')
+    assert.equal(card.querySelector('.w-title').textContent.replace(/\s+/g, ' ').trim(), 'Focus 2')
+    assert.deepEqual([...card.querySelectorAll('.row .t')].map((t: any) => t.textContent), ['Sooner', 'Later'])
+    assert.equal(card.querySelector('.chip .dot'), null, 'no project chip on its own page')
+  }, { view: 'project', projectId: p.id })
+
+  for (const t of d.tasks) if (t.gitlab?.assignee === 'me') t.gitlab.assignee = '@bob'
+  await withApp(gitlabView(d), async ({ document }: any) => {
+    await tick()
+    const card = document.querySelector('#root .widget.w-focus')
+    assert.equal(card.querySelector('.w-title').textContent.replace(/\s+/g, ' ').trim(), 'Focus 0')
+    assert.ok(card.textContent.includes('No open GitLab issues assigned to you in this project.'))
   }, { view: 'project', projectId: p.id })
 })
 

@@ -413,6 +413,44 @@ test('watch creation failure falls back to polling and retries the watcher', asy
   await worker!.deactivate()
 })
 
+test('dash.get marks issues assigned to the GitLab username setting as mine', async () => {
+  const dir = tempDir()
+  const url = 'https://gitlab.com/team/repo'
+  const { result: p } = store.apply(dir, 'addProject', { name: 'Repo', gitlabUrl: url })
+  store.mutate(dir, (d: any) => {
+    const t = store.ops.addTask(d, { title: 'Issue', projectId: p.id })
+    t.gitlab = { linkedProject: p.id, id: 1, iid: 1, url: url + '/-/issues/1', state: 'opened', title: 'Issue', updatedAt: 1, assignee: '@alice', assignees: ['alice'] }
+  })
+  const host = mockHost({ settings: { dataDir: dir, gitlabUser: 'alice' }, results: orcaResults })
+  let settings: any
+  const wrapped: typeof main = { ...main, default: (api) => { settings = api.settings; main.default(api) } }
+  const worker = await mountWorker(wrapped, { host })
+  const mine: any = await worker.request('dash.get', { view: 'full', gitlabOnly: true })
+  assert.equal(mine.data.tasks[0].assignee, 'me')
+  assert.equal(mine.data.tasks[0].focus, true)
+  await settings.set('gitlabUser', '')
+  const other: any = await worker.request('dash.get', { view: 'full', gitlabOnly: true })
+  assert.equal(other.data.tasks[0].assignee, '@alice')
+  assert.equal(other.data.tasks[0].focus, false)
+  await worker.deactivate()
+})
+
+test('the status bar focus count follows the GitLab username setting', async () => {
+  const dir = tempDir()
+  const url = 'https://gitlab.com/team/repo'
+  const { result: p } = store.apply(dir, 'addProject', { name: 'Repo', gitlabUrl: url })
+  store.mutate(dir, (d: any) => {
+    const t = store.ops.addTask(d, { title: 'Issue', projectId: p.id })
+    t.gitlab = { linkedProject: p.id, id: 1, iid: 1, url: url + '/-/issues/1', state: 'opened', title: 'Issue', updatedAt: 1, assignee: '@alice', assignees: ['alice'] }
+  })
+  const host = mockHost({ settings: { dataDir: dir, gitlabUser: 'alice' }, results: { ...orcaResults, 'statusBar.update': { ok: true } } })
+  const worker = await mountWorker(main, { host })
+  await worker.request('dash.get', { view: 'full', gitlabOnly: true })
+  for (let i = 0; i < 50 && !host.callsOf('statusBar.update').length; i++) await new Promise((r) => setTimeout(r, 10))
+  assert.match((host.callsOf('statusBar.update').at(-1) as any)?.text, /^1 focus/)
+  await worker.deactivate()
+})
+
 test('changing dataDir with equal revisions refreshes panels and redirects subsequent writes', async () => {
   const first = tempDir()
   const second = tempDir()
