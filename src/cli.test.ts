@@ -27,6 +27,22 @@ test('CLI booleans before positionals, -- separator and identity round-trip', ()
   assert.equal(json(dir, 'start', t.id).doneAt, null)
 })
 
+test('legacy phases and repeatable CLI phase additions survive reload and current-phase changes', () => {
+  const dir = temp()
+  fs.writeFileSync(store.dataPath(dir), JSON.stringify({ projects: [{ id: 'p1', name: 'Portal', phase: 'Discovery' }] }))
+  assert.deepEqual(json(dir, 'list', 'projects')[0].phases, ['Discovery'])
+  const p = json(dir, 'update-project', 'Portal', '--add-phase', 'Build', '--add-phase', 'User testing')
+  assert.deepEqual(p.phases, ['Discovery', 'Build', 'User testing'])
+  assert.equal(p.phase, 'Discovery')
+  assert.equal(json(dir, 'update-project', p.id, '--phase', 'Build', '--add-phase', 'Build').phase, 'Build')
+  assert.deepEqual(json(dir, 'brief').projects[0].phases, p.phases)
+  assert.throws(() => store.apply(dir, 'updateProject', { id: p.id, patch: { phases: ['Build', 'Build'] } }), /different name/)
+  assert.deepEqual(store.read(dir).projects[0].phases, p.phases)
+  const cleared = store.apply(dir, 'updateProject', { id: p.id, patch: { phases: [] } }).result
+  assert.equal(cleared.phase, '')
+  assert.deepEqual(cleared.phases, [])
+})
+
 test('CLI list and brief resolve project IDs, prefixes, space names and all', () => {
   const dir = temp()
   const p = json(dir, 'project', 'Client portal', '--space', 'Day work')
@@ -37,6 +53,19 @@ test('CLI list and brief resolve project IDs, prefixes, space names and all', ()
   assert.equal(json(dir, 'list', 'projects', '--project', p.id).length, 1)
   assert.equal(json(dir, 'list', 'tasks', '--space', 'all').length, 2)
   assert.equal(json(dir, 'brief', '--space', 'Day work').outstanding.length, 1)
+})
+
+test('CLI task phases are scoped to the project, filterable, and cleared on a move', () => {
+  const dir = temp()
+  const p = json(dir, 'project', 'One', '--phase', 'Plan', '--add-phase', 'Build')
+  const q = json(dir, 'project', 'Two', '--phase', 'Build')
+  const t = json(dir, 'task', 'Draft', '--project', p.id, '--phase', 'Plan')
+  assert.equal(t.phase, 'Plan')
+  assert.equal(json(dir, 'update-task', t.id, '--phase', 'Build').phase, 'Build')
+  assert.equal(json(dir, 'list', 'tasks', '--phase', 'Build').length, 1)
+  assert.equal(run(dir, 'update-task', t.id, '--project', q.id, '--phase', 'Plan').status, 1)
+  assert.equal(store.read(dir).tasks[0].projectId, p.id)
+  assert.equal(json(dir, 'update-task', t.id, '--project', q.id).phase, '')
 })
 
 test('CLI rejects missing option values, unknown options, missing IDs and ambiguous projects', () => {
@@ -59,4 +88,31 @@ test('CLI works when invoked via an external symlink and preserves shell metacha
   const r = spawnSync(process.execPath, [link, 'task', text, '--json'], { encoding: 'utf8', env: { ...process.env, DASH_DIR: dir } })
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).title, text)
+})
+
+test('CLI links and clears a project Features page', () => {
+  const dir = temp()
+  json(dir, 'project', 'Portal')
+  const page = 'https://wiki.appitech.hevs.ch/doc/features-ER1YNUgpcm'
+  assert.equal(json(dir, 'update-project', 'Portal', '--features', page).featuresPage, page)
+  assert.equal(json(dir, 'update-project', 'Portal', '--features', '').featuresPage, null)
+  assert.match(run(dir, 'update-project', 'Portal', '--features', 'https://example.org/doc/x').stderr, /document/)
+})
+
+test('CLI links repositories and meeting notes', () => {
+  const dir = temp()
+  json(dir, 'project', 'Portal')
+  const added = json(dir, 'update-project', 'Portal', '--add-repo', 'repo:2,https://gitlab.com/example/api')
+  assert.deepEqual(added.repos, [{ orcaProjectId: 'repo:2', gitlabUrl: 'https://gitlab.com/example/api' }])
+  assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'repo:2').repos, [])
+  json(dir, 'update-project', 'Portal', '--add-repo', 'https://gitlab.com/example/web')
+  assert.deepEqual(json(dir, 'update-project', 'Portal', '--remove-repo', 'https://gitlab.com/example/web').repos, [])
+  // Any part with :// is the GitLab URL, so a plain-HTTP one is refused instead of stored as an Orca project id.
+  const insecure = run(dir, 'update-project', 'Portal', '--add-repo', 'repo:3,http://gitlab.com/example/api')
+  assert.equal(insecure.status, 1, insecure.stdout)
+  assert.match(insecure.stderr, /HTTPS GitLab project URL/)
+  assert.deepEqual(store.read(dir).projects[0].repos, [])
+  const page = 'https://wiki.appitech.hevs.ch/doc/meetings-ER1YNUgpcm'
+  assert.equal(json(dir, 'update-project', 'Portal', '--notes', page).meetingNotes, page)
+  assert.equal(json(dir, 'update-project', 'Portal', '--notes', '').meetingNotes, null)
 })

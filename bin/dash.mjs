@@ -2,16 +2,18 @@
 // `dash`: the Dashboard OS command line, for you, your Orca bots and any coding agent.
 // Every write lands in the same dashboard.json the Orca panel shows, and the panel updates live.
 import { apply, brief, dataPath, ensure, findProject, findSpace, read, spaceOf } from '../lib/store.mjs'
+import { syncGitlab } from '../lib/gitlab.mjs'
 
 const HELP = `dash: read and update Dashboard OS
 
 Read
   dash brief [--space work|home|all] [--json]     Focus, outstanding, inbox, recent, projects
   dash list tasks|ideas|projects|log [--space s] [--project p] [--all] [--json]
+  dash sync-gitlab --project <name|id> [--json]   Pull issues from a linked GitLab project
 
 Capture
   dash idea "text" [--project p] [--space s]
-  dash task "title" [--project p] [--space s] [--priority high|normal|low] [--assignee who] [--focus] [--notes n]
+  dash task "title" [--project p] [--phase name] [--space s] [--priority high|normal|low] [--assignee who] [--focus] [--notes n]
   dash log "what happened" [--project p] [--kind note|progress|done|decision|blocker]
 
 Update
@@ -19,11 +21,14 @@ Update
   dash start <taskId>                    Mark a task doing
   dash block <taskId> [--notes why]      Mark a task blocked
   dash focus <taskId> [--off]            Pin or unpin a task to Focus
-  dash update-task <taskId> [--title t] [--status s] [--priority p] [--assignee a] [--project p] [--notes n]
+  dash update-task <taskId> [--title t] [--status s] [--priority p] [--assignee a] [--project p] [--phase name] [--notes n]
   dash promote <ideaId> [--project p]    Turn an idea into a task
   dash archive <ideaId>
-  dash project "name" [--space s] [--phase ph] [--goal g] [--next n]          Add a project
+  dash project "name" [--space s] [--phase ph] [--add-phase name]... [--goal g] [--next n] [--gitlab <project-url>]
   dash update-project <name|id> [--phase ph] [--next n] [--status active|paused|done] [--space s] [--orca <orcaProjectId>]
+                                [--gitlab <project-url>] [--features <wiki-doc-url>]
+                                [--add-phase name]...  Append phases in order. --phase selects the current phase.
+                                [--notes <wiki-doc-url>] [--add-repo <orcaProjectId>[,<project-url>]] [--remove-repo <orcaProjectId|project-url>]
 
 Identity
   --by <who>   Who is writing: "me" (default, or $DASH_BY), "bot:<Bot name>", "agent:claude"...
@@ -36,7 +41,7 @@ function parse(argv) {
   const pos = []
   const flags = {}
   const booleans = new Set(['json', 'all', 'focus', 'off', 'help'])
-  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'limit'])
+  const values = new Set(['space', 'project', 'by', 'priority', 'assignee', 'notes', 'status', 'kind', 'phase', 'goal', 'next', 'title', 'text', 'name', 'orca', 'gitlab', 'features', 'add-repo', 'remove-repo', 'limit'])
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     if (a === '--') { pos.push(...argv.slice(i + 1)); break }
@@ -47,10 +52,11 @@ function parse(argv) {
         if (eq >= 0) throw new Error(`--${key} does not take a value`)
         flags[key] = true
       } else {
-        if (!values.has(key)) throw new Error(`Unknown option --${key}`)
+        if (key !== 'add-phase' && !values.has(key)) throw new Error(`Unknown option --${key}`)
         const value = eq < 0 ? argv[++i] : a.slice(eq + 1)
         if (value === undefined || value.startsWith('--')) throw new Error(`--${key} requires a value`)
-        flags[key] = value
+        if (key === 'add-phase') (flags[key] ??= []).push(value)
+        else flags[key] = value
       }
     } else pos.push(a)
   }
@@ -84,6 +90,7 @@ function taskLine(data, t) {
     t.focus ? '*' : ' ',
     t.title,
     p ? `(${p.name})` : '',
+    t.phase ? `[${t.phase}]` : '',
     t.priority !== 'normal' ? `#${t.priority}` : '',
     t.assignee !== 'me' ? `@${t.assignee}` : '',
     `{${short(t.id)}}`
@@ -91,7 +98,7 @@ function taskLine(data, t) {
   return bits.filter(Boolean).join(' ')
 }
 
-function main() {
+async function main() {
   if (flags.help) return console.log(`${HELP}\nData: ${dataPath()}`)
   switch (cmd) {
     case undefined:
@@ -129,7 +136,8 @@ function main() {
         (!space || spaceOf(data, item) === space) &&
         (!project || item.projectId === project.id)
       if (what === 'tasks') {
-        const tasks = data.tasks.filter((t) => (flags.all || t.status !== 'done') && inScope(t))
+        const tasks = data.tasks.filter((t) => (flags.all || t.status !== 'done') && inScope(t) &&
+          (flags.phase === undefined || t.phase === flags.phase))
         return out(tasks, tasks.map((t) => taskLine(data, t)).join('\n') || '(no tasks)')
       }
       if (what === 'ideas') {
@@ -154,6 +162,7 @@ function main() {
       const t = op('addTask', {
         title: text,
         project: flags.project,
+        phase: flags.phase,
         space: flags.space,
         priority: flags.priority,
         assignee: flags.assignee,
@@ -183,7 +192,7 @@ function main() {
     }
     case 'update-task': {
       const patch = {}
-      for (const k of ['title', 'status', 'priority', 'assignee', 'notes', 'project', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
+      for (const k of ['title', 'status', 'priority', 'assignee', 'notes', 'project', 'space', 'phase']) if (flags[k] !== undefined) patch[k] = flags[k]
       const t = op('updateTask', { id: rest[0], patch, by })
       return out(t, `Updated ${t.title}`)
     }
@@ -196,15 +205,36 @@ function main() {
       return out(i, 'Archived.')
     }
     case 'project': {
-      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, goal: flags.goal, next: flags.next })
+      const p = op('addProject', { name: text, space: flags.space, phase: flags.phase, addPhases: flags['add-phase'], goal: flags.goal, next: flags.next, gitlabUrl: flags.gitlab, featuresPage: flags.features })
       return out(p, `Project added {${short(p.id)}}`)
     }
     case 'update-project': {
       const patch = {}
       for (const k of ['name', 'phase', 'goal', 'next', 'status', 'space']) if (flags[k] !== undefined) patch[k] = flags[k]
       if (flags.orca !== undefined) patch.orcaProjectId = flags.orca === true ? null : flags.orca
+      if (flags.gitlab !== undefined) patch.gitlabUrl = flags.gitlab
+      if (flags['add-phase'] !== undefined) patch.addPhases = flags['add-phase']
+      if (flags.features !== undefined) patch.featuresPage = flags.features
+      if (flags.notes !== undefined) patch.meetingNotes = flags.notes
+      if (flags['add-repo'] !== undefined || flags['remove-repo'] !== undefined) {
+        let repos = findProject(read(), rest[0])?.repos || []
+        if (flags['remove-repo'] !== undefined) repos = repos.filter((r) => r.orcaProjectId !== flags['remove-repo'] && r.gitlabUrl !== flags['remove-repo'])
+        if (flags['add-repo'] !== undefined) {
+          const repo = { orcaProjectId: null, gitlabUrl: null }
+          for (const part of flags['add-repo'].split(',').map((x) => x.trim()).filter(Boolean)) {
+            if (part.includes('://')) repo.gitlabUrl = part // the store refuses one that is not HTTPS
+            else repo.orcaProjectId = part
+          }
+          repos = [...repos, repo]
+        }
+        patch.repos = repos
+      }
       const p = op('updateProject', { id: rest[0], patch })
       return out(p, `Updated ${p.name}`)
+    }
+    case 'sync-gitlab': {
+      const r = await syncGitlab(undefined, flags.project)
+      return out(r, `GitLab issues synced · ${r.added} added · ${r.updated} updated`)
     }
     default:
       throw new Error(`Unknown command "${cmd}". Run: dash help`)
@@ -212,7 +242,7 @@ function main() {
 }
 
 try {
-  main()
+  await main()
 } catch (error) {
   console.error(`dash: ${error.message}`)
   process.exit(1)

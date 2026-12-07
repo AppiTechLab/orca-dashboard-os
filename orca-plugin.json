@@ -12,7 +12,7 @@
   "homepage": "https://github.com/TonyKey/orca-dashboard-os#readme",
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.259"
+    "orca": ">=1.4.291"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -103,6 +103,9 @@
     },
     {
       "kind": "workspace:write"
+    },
+    {
+      "kind": "workspace:create"
     },
     {
       "kind": "agent:read"
