@@ -110,7 +110,7 @@ body.full h1 { font-size: 24px; letter-spacing: -.02em; }
 }
 .capture:focus-within { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 18%, transparent); }
 .capture-row { display: flex; gap: var(--s2); align-items: center; min-width: 0; }
-.capture input[type=text] {
+.capture input[type=text], .capture input[type=search] {
   flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; padding: 6px 4px; font-size: 14px;
 }
 .capture select, .field select, .field input, .field textarea, .phase-row [name=phaseName] {
@@ -252,6 +252,9 @@ body.full .focus-list .t { font-size: 15px; }
 /* ---------- outstanding ---------- */
 .filters { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: var(--s2); }
 .group + .group { margin-top: var(--s3); }
+.gitlab-readonly details.group > summary { cursor: pointer; padding: 4px 0; font-weight: 600; }
+.gitlab-readonly details.group > details { margin-inline-start: var(--s4); }
+.gitlab-readonly a[data-act=gitlab-open] { color: var(--fg); text-decoration-color: var(--work); text-underline-offset: 3px; }
 .group-head { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s1) 4px; font-size: 12px; font-weight: 650; color: var(--fg); }
 .group-head .n { color: var(--muted-fg); font-weight: 500; }
 .add-inline { display: flex; gap: var(--s2); padding: 4px var(--s1); }
