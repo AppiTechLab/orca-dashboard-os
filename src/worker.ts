@@ -168,7 +168,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function updateStatus(data: any): Promise<void> {
-    data = gitlabView(data)
+    data = gitlabView(data, { me: await gitlabUser() })
     const open = data.tasks.filter((t: any) => t.status !== 'done')
     const focus = open.filter((t: any) => t.focus || t.status === 'doing').length
     const inbox = data.ideas.filter((i: any) => i.status === 'inbox').length
