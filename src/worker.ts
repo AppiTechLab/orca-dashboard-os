@@ -94,6 +94,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  /** The GitLab username setting: whose issues count as "me". Blank (or unreadable) keeps the sync's own. */
+  async function gitlabUser(): Promise<string> {
+    try {
+      const { settings } = await call('settings.get', {})
+      return typeof settings?.gitlabUser === 'string' ? settings.gitlabUser : ''
+    } catch {
+      return ''
+    }
+  }
+
   function watch(): void {
     if (disposed) return
     watcher?.close()
@@ -265,8 +275,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('dash.get', async (input) => {
     await ready
     const dataDir = dir!
-    const [data, snap] = await Promise.all([Promise.resolve(store.read(dataDir)), orcaSnapshot()])
-    return { data: input?.gitlabOnly ? gitlabView(data) : data, orca: snap, file: store.dataPath(dataDir) }
+    const [data, snap, me] = await Promise.all([Promise.resolve(store.read(dataDir)), orcaSnapshot(), gitlabUser()])
+    return { data: input?.gitlabOnly ? gitlabView(data, { me }) : data, orca: snap, file: store.dataPath(dataDir) }
   })
 
   orca.panels.handle('dash.op', async ({ op, args }) => {

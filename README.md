@@ -5,7 +5,9 @@ what you worked on last, where each project stands, what's outstanding, and an i
 splits **Day work** from **Home & side** projects, and your bots and agents can write to it.
 
 The dashboard reads issues, group epics and merge requests from its linked GitLab repositories.
-Focus shows open issues assigned to you, ordered by due date. Last worked on shows recent issue
+Focus shows open issues assigned to you, ordered by due date. "You" is the **GitLab username** in
+the plugin's settings, or the account the GitLab sync signs in with when that is blank, so each
+person sharing the plugin sees their own issues. Last worked on shows recent issue
 and merge request updates. Outstanding groups open issues by project and epic. Idea inbox uses
 the GitLab labels `idea` and `proposal`. Use the search field to filter issues and activity.
 Project names open their dashboard pages. GitLab links open in Orca's internal navigator.

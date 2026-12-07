@@ -31,3 +31,26 @@ test('the GitLab view carries when and by whom an issue was closed', () => {
   assert.equal(closed.closedBy, 'bob')
   assert.equal(reopened.doneAt, null)
 })
+
+test('the GitLab username setting decides which issues are mine', () => {
+  const url = 'https://gitlab.example/team/repo'
+  const issue = (id: number, over: any) => ({ id, iid: id, linkedProject: 'p', url: `${url}/-/issues/${id}`, state: 'opened', title: 'i' + id, updatedAt: 40, ...over })
+  const data = {
+    projects: [{ id: 'p', gitlabUrl: url }],
+    tasks: [
+      { id: 'a', gitlab: issue(1, { assignees: ['widmera'], assignee: '@widmera' }) },
+      { id: 'b', gitlab: issue(2, { assignees: ['bob', 'Widmera'], assignee: '@bob' }) },
+      { id: 'c', gitlab: issue(3, { assignees: ['bob'], assignee: 'me' }) },
+      { id: 'd', gitlab: issue(4, { assignee: 'me' }) },
+      { id: 'e', gitlab: issue(5, { assignees: ['widmera'], assignee: '@widmera', state: 'closed' }) },
+      { id: 'f', gitlab: issue(6, { assignees: [], assignee: 'me' }) }
+    ]
+  }
+  const mine = gitlabView(data, { me: ' @WidMera ' }).tasks
+  assert.deepEqual(mine.map((t: any) => t.assignee), ['me', 'me', '@bob', 'me', 'me', 'Unassigned'])
+  assert.deepEqual(mine.map((t: any) => t.focus), [true, true, false, true, false, false])
+  const saved = ['@widmera', '@bob', 'me', 'me', '@widmera', 'me']
+  assert.deepEqual(gitlabView(data, { me: '' }).tasks.map((t: any) => t.assignee), saved)
+  assert.deepEqual(gitlabView(data).tasks.map((t: any) => t.assignee), saved)
+  assert.equal(data.tasks[0].gitlab.assignee, '@widmera', 'saved data is untouched')
+})

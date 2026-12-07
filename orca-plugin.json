@@ -88,6 +88,13 @@
         "description": "Agent CLI started when you hand a task to an agent (e.g. claude, codex).",
         "type": "string",
         "default": "claude"
+      },
+      {
+        "key": "gitlabUser",
+        "title": "GitLab username",
+        "description": "Your GitLab username. Focus and the Mine filter show the issues assigned to it. Blank means the account the GitLab sync signs in with.",
+        "type": "string",
+        "default": ""
       }
     ]
   },
