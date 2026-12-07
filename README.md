@@ -115,6 +115,10 @@ order, and select **Current** beside the stage in progress. You can rename a pha
 or remove it before saving. The project page shows the full plan and the card shows the current stage.
 The same controls are available in the project card's pencil editor.
 
+**Last worked on**, at the top of the project page, lists the project's issues closed and merge
+requests merged in the last 24 hours, newest first, with who closed or merged each one. Select a
+title to check the issue or the merge request's changes. The list is as fresh as the last GitLab sync.
+
 Expand **Open tasks** on the project page to see tasks grouped by phase. Select **Add task**
 beside a phase to create a task there. To assign an existing task or GitLab issue, click its
 title, choose a **Phase**, and save. **Unassigned** clears the assignment. Renaming a phase
