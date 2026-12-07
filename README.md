@@ -117,7 +117,10 @@ order, and select **Current** beside the stage in progress. You can rename a pha
 or remove it before saving. The project page shows the full plan and the card shows the current stage.
 The same controls are available in the project card's pencil editor.
 
-**Last worked on**, at the top of the project page, lists the project's issues closed and merge
+**Focus**, at the top of the project page, lists the project's open issues assigned to you (the
+same rule as the dashboard's Focus, including the *GitLab username* setting), soonest due first.
+
+**Last worked on**, below it, lists the project's issues closed and merge
 requests merged in the last 24 hours, newest first, with who closed or merged each one. Select a
 title to check the issue or the merge request's changes. The list is as fresh as the last GitLab sync.
 

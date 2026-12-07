@@ -309,7 +309,7 @@ function render(): void {
   }
 }
 
-function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined): string {
+function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined, i: number): string {
   const phases: string[] = p.phases || []
   if (!phases.length && !open.length) return ''
   const list = (tasks: any[]) => `<ul class="list">${tasks.map((t) => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul>`
@@ -320,7 +320,7 @@ function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined): s
        <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
        ${tasks.length ? list(tasks) : ''}</section>`).join('') : list(open)
   // A card like the dashboard's widgets, which folds away like before.
-  return `<details id="project-tasks" class="widget w-tasks" style="--i:1"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
+  return `<details id="project-tasks" class="widget w-tasks" style="--i:${i}"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
 }
 
 /** A full-width card on the project page, built like the dashboard's widgets. */
@@ -345,6 +345,15 @@ function recentWork(p: any, now: number): RecentWork[] {
     .filter((m: any) => m.state === 'merged' && inWindow(m.mergedAt))
     .map((m: any): RecentWork => ({ at: m.mergedAt, title: m.title, url: m.url, ref: '!' + m.iid, who: m.mergedBy ? 'merged by @' + m.mergedBy : 'merged', kind: 'merge' }))
   return [...issues, ...merged].sort((a, b) => b.at - a.at)
+}
+
+/** The project page's Focus card: the project's open tasks the dashboard's Focus would show. */
+function projectFocusCard(p: any, i: number): string {
+  const focus = rankTasks(state.data.tasks.filter((t: any) => t.projectId === p.id && t.status !== 'done' && (t.focus || t.status === 'doing')))
+  const body = focus.length
+    ? `<ul class="list focus-list">${focus.map((t: any) => taskRow(t, { showProject: false })).join('')}</ul>`
+    : '<div class="empty"><span>No open GitLab issues assigned to you in this project.</span></div>'
+  return pageWidget('focus', 'Focus', 'star', i, focus.length, body)
 }
 
 /** The project page's Last worked on card: what to check from the last 24 hours. */
@@ -413,11 +422,12 @@ function renderProjectPage(): void {
     }, state.features, state.featuresLoading, helpers)
   const rows = projectRows(p)
   $('#root').innerHTML =
-    recentWorkCard(p, 0) +
-    projectOpenTasks(p, overview.open, tasksExpanded) +
+    projectFocusCard(p, 0) +
+    recentWorkCard(p, 1) +
+    projectOpenTasks(p, overview.open, tasksExpanded, 2) +
     (state.data.gitlabReadOnly
-      ? pageWidget('merge-requests', 'Merge requests', 'pulse', 2, (p.mergeRequests || []).length, mergeRequestList(p))
-      : pageWidget('features', 'Features', 'layers', 2, rows.reduce((n, g) => n + g.rows.length, 0),
+      ? pageWidget('merge-requests', 'Merge requests', 'pulse', 3, (p.mergeRequests || []).length, mergeRequestList(p))
+      : pageWidget('features', 'Features', 'layers', 3, rows.reduce((n, g) => n + g.rows.length, 0),
         `<div class="project-features">${renderWork(rows, state.features, state.work, state.featuresLoading, helpers, {
           gitlab: repos.some((r) => r.gitlabUrl),
           orca: linkedIds.size > 0,
