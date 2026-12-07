@@ -281,6 +281,37 @@ test('project launchers are per project, safe and stable', () => {
   assert.equal(store.projectIdFromLauncher('Dashboard OS launcher.\n'), null)
 })
 
+test('workspace launchers sit in .orca/ and are hidden from git once', () => {
+  const root = temp()
+  fs.mkdirSync(path.join(root, '.git', 'info'), { recursive: true })
+  fs.writeFileSync(path.join(root, '.git', 'info', 'exclude'), '# local excludes\nbuild/')
+  const project = { id: 'prj_aaaaaa111111', name: 'Client Portal' }
+  const rel = store.ensureWorkspaceLauncher(root, project)
+  assert.equal(rel, '.orca/client-portal-111111.orcadash')
+  assert.equal(store.projectIdFromLauncher(fs.readFileSync(path.join(root, rel), 'utf8')), project.id)
+  assert.equal(store.ensureWorkspaceLauncher(root, project), rel)
+  const exclude = fs.readFileSync(path.join(root, '.git', 'info', 'exclude'), 'utf8')
+  assert.equal(exclude, '# local excludes\nbuild/\n/.orca/*.orcadash\n')
+})
+
+test('workspace launchers in a git worktree are hidden through the main repository', () => {
+  const main = temp()
+  const worktree = temp()
+  const gitDir = path.join(main, '.git', 'worktrees', 'feature')
+  fs.mkdirSync(gitDir, { recursive: true })
+  fs.writeFileSync(path.join(gitDir, 'commondir'), '../..\n')
+  fs.writeFileSync(path.join(worktree, '.git'), `gitdir: ${gitDir}\n`)
+  store.ensureWorkspaceLauncher(worktree, { id: 'prj_aaaaaa111111', name: 'P' })
+  assert.equal(fs.readFileSync(path.join(main, '.git', 'info', 'exclude'), 'utf8'), '/.orca/*.orcadash\n')
+})
+
+test('workspace launchers in a plain folder leave no git files', () => {
+  const root = temp()
+  const rel = store.ensureWorkspaceLauncher(root, { id: 'prj_aaaaaa111111', name: 'P' })
+  assert.ok(fs.existsSync(path.join(root, rel)))
+  assert.equal(fs.existsSync(path.join(root, '.git')), false)
+})
+
 test('addProject keeps additional repositories and refuses an Orca project linked elsewhere', () => {
   const d = store.emptyData()
   store.ops.addProject(d, { name: 'First', orcaProjectId: 'repo:1' })

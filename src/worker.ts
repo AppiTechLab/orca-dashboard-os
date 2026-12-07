@@ -317,8 +317,32 @@ export default function activate(orca: OrcaWorkerApi): void {
     const project = store.read(dir).projects.find((p: any) => p.id === projectId)
     if (!project) return { opened: false, message: 'This project no longer exists.' }
     store.ensure(dir)
+    // Orca's sidebar shows the workspace holding the open tab, so open the page from one of the
+    // project's own workspaces. Without a local one, it opens from the data folder as before.
+    const home = await projectWorkspace(project)
+    if (home) {
+      try {
+        const launcher = store.ensureWorkspaceLauncher(home.path, project)
+        await call('editor.open', { workspaceId: home.id, path: launcher })
+        await call('workspace.open', { workspaceId: home.id })
+        return { opened: true }
+      } catch (error) {
+        console.warn(`dash.openProject: could not open the page in ${home.name}: ${(error as Error).message}`)
+      }
+    }
     return openLauncher(store.ensureProjectLauncher(dir, project))
   })
+
+  /** The project's local workspace to show its page in: the focused one if it is the project's, else the most recently active. */
+  async function projectWorkspace(project: any) {
+    const ids = new Set(projectRepos(project).map((r) => r.orcaProjectId).filter(Boolean))
+    if (!ids.size) return null
+    const snap = await orcaSnapshot(true)
+    const local = snap.workspaces.filter((w) => w.projectId && ids.has(w.projectId) && (!w.hostId || w.hostId === 'local') && w.path && fs.existsSync(w.path))
+    if (!local.length) return null
+    const focused = await call('workspace.readContext', {}).then((c: any) => c?.workspaceId, () => null)
+    return local.find((w) => w.id === focused) ?? local.sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0]
+  }
 
   orca.panels.handle('dash.projectFeatures', async ({ projectId }) => {
     await ready
