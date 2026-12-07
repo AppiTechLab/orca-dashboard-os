@@ -13,14 +13,18 @@ Space assignments, layout preferences, wiki and workspace shortcuts are dashboar
 
 ## Install
 
+This is the AppiTech lab's fork of [TonyKey/orca-dashboard-os](https://github.com/TonyKey/orca-dashboard-os),
+with the lab's changes. Install it from here; Orca lists it as `appitechlab.dashboard-os`. If you
+installed the original before, remove it first with `orca plugin uninstall tonykey.dashboard-os`.
+
 Needs Orca 1.4.291 or newer, with plugins turned on (Settings → Plugins → *Turn on plugins*).
 
 ```sh
 # 1. Install. Orca first shows the access it asks for and prints an approval fingerprint.
-orca plugin install TonyKey/orca-dashboard-os
+orca plugin install AppiTechLab/orca-dashboard-os
 
 # 2. Read the access list. If you're happy with it, re-run with the fingerprint it printed.
-orca plugin install TonyKey/orca-dashboard-os --approve ap1-…
+orca plugin install AppiTechLab/orca-dashboard-os --approve ap1-…
 
 # 3. Let Orca open the full-width dashboard (its launcher file must sit inside an Orca folder).
 mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder
@@ -42,20 +46,20 @@ feature that has none, and starts or resumes agents (the hand-to-agent button an
 *Start agent*, *Resume* and *Plan features from notes*, each only after you confirm). The optional GitLab sync reads issues from a project you link, and a
 project page reads the Appitech wiki Features page you link to it.
 
-**Updating:** `orca plugin update tonykey.dashboard-os` (or `--all`). New access always asks for
+**Updating:** `orca plugin update appitechlab.dashboard-os` (or `--all`). New access always asks for
 approval again.
 
 ### Or let your agent install it
 
 Paste this into Claude, Codex or any agent running in an Orca terminal:
 
-> Install the Dashboard OS Orca plugin for me. Run `orca plugin install TonyKey/orca-dashboard-os --json`.
+> Install the Dashboard OS Orca plugin for me. Run `orca plugin install AppiTechLab/orca-dashboard-os --json`.
 > It will stop with `approval_required`: show me the access it lists and the publisher, and wait for my
 > OK. Only then re-run it with the `--approve` fingerprint Orca printed (never invent one). Next run
 > `mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder`, then
-> `orca plugin open tonykey.dashboard-os --panel dashboard`. Tell me to run *Dashboard OS: Install dash CLI*
+> `orca plugin open appitechlab.dashboard-os --panel dashboard`. Tell me to run *Dashboard OS: Install dash CLI*
 > from Orca's command palette. Finally, read `docs/BOTS.md` in the plugin's repository
-> (https://github.com/TonyKey/orca-dashboard-os) and summarise how my bots should use `dash`.
+> (https://github.com/AppiTechLab/orca-dashboard-os) and summarise how my bots should use `dash`.
 
 ### Brief your bots
 
