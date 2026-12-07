@@ -316,20 +316,38 @@ function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined): s
   const groups = new Map<string, any[]>([...phases, ''].map((name) => [name, []]))
   for (const t of open) (groups.get(t.phase) || groups.get('')!).push(t)
   const body = phases.length ? [...groups].map(([phase, tasks]) =>
-    `<section class="group"><div class="group-head"><span>${esc(phase || 'Unassigned')} (${tasks.length})</span>
+    `<section class="group"><div class="group-head"><span>${esc(phase || 'Unassigned')}</span> <span class="n">${tasks.length}</span><span style="flex:1"></span>
        <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
        ${tasks.length ? list(tasks) : ''}</section>`).join('') : list(open)
-  return `<details id="project-tasks"${expanded ? ' open' : ''}><summary>Open tasks (${open.length})</summary>${body}</details>`
+  // A card like the dashboard's widgets, which folds away like before.
+  return `<details id="project-tasks" class="widget w-tasks" style="--i:0"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
+}
+
+/** A full-width card on the project page, built like the dashboard's widgets. */
+function pageWidget(id: string, title: string, iconName: string, i: number, count: number | null, body: string): string {
+  return `<section class="widget w-${id}" style="--i:${i}" aria-labelledby="h-${id}">
+    <div class="w-head"><h2 class="w-title" id="h-${id}">${icon(iconName, 14)}${esc(title)}${count !== null ? ` <span class="n">${count}</span>` : ''}</h2></div>
+    ${body}
+  </section>`
+}
+
+function mergeRequestList(p: any): string {
+  const list: any[] = p.mergeRequests || []
+  if (!list.length) return '<div class="empty">No synced merge requests.</div>'
+  return `<ul class="list">${list.map((m) =>
+    `<li class="row"><span class="dot"></span><div class="main"><a class="t" data-act="gitlab-open" href="${esc(m.url)}">!${esc(m.iid)} ${esc(m.title)}</a><div class="meta">${esc(m.state)}</div></div></li>`).join('')}</ul>`
 }
 
 function renderProjectPage(): void {
   const p = project(state.projectId)
-  $('#top').innerHTML = ''
-  $('#root').className = 'project-page'
+  // Same frame as the dashboard: a header above a grid of cards.
+  $('#root').className = 'grid project-page'
   if (!p) {
+    $('#top').innerHTML = ''
     $('#root').innerHTML = '<div class="banner">This project no longer exists.</div>'
     return
   }
+  const firstPaint = !$('#root').dataset.painted
   const tasks = state.data.tasks.filter((t: any) => t.projectId === p.id)
   const overview = projectTaskOverview(tasks)
   const tasksExpanded = document.querySelector<HTMLDetailsElement>('#project-tasks')?.open
@@ -341,7 +359,7 @@ function renderProjectPage(): void {
   const latest = state.orca.workspaces
     .filter((w) => w.projectId && linkedIds.has(w.projectId))
     .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))[0]
-  $('#root').innerHTML =
+  $('#top').innerHTML =
     renderProjectHeader({
       id: p.id,
       name: p.name,
@@ -363,15 +381,22 @@ function renderProjectPage(): void {
       orcaProjectId: orcaProjectFor(p) ? p.orcaProjectId : null,
       canPlan: state.orca.projects.some((o) => linkedIds.has(o.id)),
       planAgent: state.data.gitlabReadOnly ? null : agentOf(latest?.state ?? null)
-    }, state.features, state.featuresLoading, helpers) +
+    }, state.features, state.featuresLoading, helpers)
+  const rows = projectRows(p)
+  $('#root').innerHTML =
     projectOpenTasks(p, overview.open, tasksExpanded) +
-    (state.data.gitlabReadOnly ? `<section class="project-features"><h2>Merge requests</h2>${(p.mergeRequests || []).map((m: any) => `<p><a data-act="gitlab-open" href="${esc(m.url)}">!${esc(m.iid)} ${esc(m.title)}</a> &middot; ${esc(m.state)}</p>`).join('') || '<p>No synced merge requests.</p>'}</section>` :
-    `<section class="project-features" aria-label="Features">${renderWork(projectRows(p), state.features, state.work, state.featuresLoading, helpers, {
-      gitlab: repos.some((r) => r.gitlabUrl),
-      orca: linkedIds.size > 0,
-      starting: startingFeatures,
-      resuming: resumingWorkspaces
-    })}</section>`)
+    (state.data.gitlabReadOnly
+      ? pageWidget('merge-requests', 'Merge requests', 'pulse', 1, (p.mergeRequests || []).length, mergeRequestList(p))
+      : pageWidget('features', 'Features', 'layers', 1, rows.reduce((n, g) => n + g.rows.length, 0),
+        `<div class="project-features">${renderWork(rows, state.features, state.work, state.featuresLoading, helpers, {
+          gitlab: repos.some((r) => r.gitlabUrl),
+          orca: linkedIds.size > 0,
+          starting: startingFeatures,
+          resuming: resumingWorkspaces
+        })}</div>`))
+  // Cards rise in once, as on the dashboard, not on every refresh.
+  if (!firstPaint) for (const el of document.querySelectorAll<HTMLElement>('.widget')) el.style.animation = 'none'
+  $('#root').dataset.painted = '1'
   if (focusKey) document.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true })
 }
 
@@ -1310,6 +1335,8 @@ export function start(view: View, opts: { projectId?: string } = {}): () => void
   startingFeatures.clear()
   resumingWorkspaces.clear()
   document.body.classList.add(view)
+  // The project page is a full-width tab like the full dashboard and shares its sizing.
+  if (view === 'project') document.body.classList.add('full')
   const style = document.createElement('style')
   style.textContent = css
   document.head.append(style)

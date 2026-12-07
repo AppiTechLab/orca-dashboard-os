@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { start, toJson } from '../ui/app'
 import * as store from '../lib/store.mjs'
 import { parseFeatures } from '../lib/outline.mjs'
+import { gitlabView } from '../lib/gitlab-view.mjs'
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -421,7 +422,7 @@ test('create a task in a phase, reassign it, and select a phase in another proje
     row().click()
     document.querySelector('#f-phase').value = 'Build'
     await save()
-    assert.match(row().closest('.group').querySelector('.group-head').textContent, /Build \(1\)/)
+    assert.match(row().closest('.group').querySelector('.group-head').textContent, /Build\s+1\b/)
     row().click()
     const select = document.querySelector('#f-project')
     select.value = other.id
@@ -460,6 +461,29 @@ test('project cards open the linked wiki and suggest actionable work within each
     assert.ok(document.querySelector(`#project-tasks [data-act=task-edit][data-id="${blocked.id}"]`))
     assert.equal(document.querySelectorAll('#project-tasks .row').length, 2)
   }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('project page uses the full dashboard frame: header on top, sections as cards', async () => {
+  const { d, p } = demoProject()
+  store.ops.addTask(d, { title: 'Open one', projectId: p.id })
+  await withApp(d, async ({ document }: any) => {
+    await tick()
+    assert.ok(document.body.classList.contains('full'), 'same sizing as the full dashboard')
+    assert.ok(document.querySelector('#top .project-head'), 'header sits where the dashboard header does')
+    assert.ok(document.querySelector('#root').classList.contains('grid'))
+    assert.ok(document.querySelector('#project-tasks').matches('.widget'))
+    assert.ok(document.querySelector('.widget.w-features table.features'))
+    const rows = document.querySelectorAll('table.features tbody tr').length
+    assert.deepEqual([...document.querySelectorAll('#root .w-title')].map((h: any) => h.textContent.replace(/\s+/g, ' ').trim()), ['Open tasks 1', `Features ${rows}`])
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+
+  p.gitlabMergeRequests = { [GL]: [{ iid: 7, title: 'Add rooms', url: GL + '/-/merge_requests/7', state: 'opened', updatedAt: 1 }] }
+  await withApp(gitlabView(d), async ({ document }: any) => {
+    await tick()
+    const card = document.querySelector('.widget.w-merge-requests')
+    assert.ok(card, 'merge requests in a card, not loose paragraphs')
+    assert.ok(card.querySelector('.list .row a.t[data-act=gitlab-open]').textContent.includes('!7 Add rooms'))
+  }, { view: 'project', projectId: p.id })
 })
 
 test('project page rows show workspace, merge request, issue and agent', async () => {

@@ -300,12 +300,14 @@ dialog h2 { margin: 0; font-size: 16px; font-weight: 650; }
 .card h3 .title-link:focus-visible { outline: 2px solid var(--work); outline-offset: 2px; }
 
 /* Project page */
-body.project { font-size: 14px; }
-body.project .shell { padding: var(--s5) var(--s6) var(--s6); gap: var(--s4); max-width: 1100px; }
-body.project h1 { font-size: 24px; letter-spacing: -.02em; }
+/* Sizing comes from body.full, like the full dashboard; every card spans the grid. */
 body.project #top:empty { display: none; }
-.project-page { display: grid; gap: var(--s5); }
-#project-tasks summary { cursor: pointer; font-weight: 600; }
+.project-page > .widget, .project-page > .banner { grid-column: 1 / -1; }
+#project-tasks > summary { cursor: pointer; list-style: none; }
+#project-tasks > summary::-webkit-details-marker { display: none; }
+#project-tasks:not([open]) > summary { margin-bottom: 0; }
+#project-tasks .chev { color: var(--muted-fg); display: grid; transition: transform .15s var(--ease); }
+#project-tasks:not([open]) .chev { transform: rotate(-90deg); }
 .project-head { display: grid; gap: var(--s2); }
 .phase-plan, .phase-plan ol { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .phase-plan ol { padding: 0; margin: 0; list-style-position: inside; }
@@ -319,9 +321,8 @@ body.project #top:empty { display: none; }
 .project-head .goal { margin: 4px 0 0; color: var(--muted-fg); max-width: 70ch; }
 .project-head .tools { align-items: center; gap: var(--s2); }
 .project-head .links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); font-size: 13px; }
-.project-page a { color: var(--fg); font-weight: 500; text-decoration: underline; text-decoration-color: var(--work); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
-.project-page a:hover, .project-page a:focus-visible { color: var(--work); }
-.project-features { display: grid; gap: var(--s4); }
+.project-head a, .project-page a:not(.t) { color: var(--fg); font-weight: 500; text-decoration: underline; text-decoration-color: var(--work); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+.project-head a:hover, .project-head a:focus-visible, .project-page a:not(.t):hover, .project-page a:not(.t):focus-visible { color: var(--work); }.project-features { display: grid; gap: var(--s4); }
 table.features { width: 100%; border-collapse: collapse; font-size: 13px; }
 table.features caption { text-align: left; padding-bottom: var(--s2); font-weight: 650; font-size: 14px; }
 table.features .group-note { font-weight: 400; color: var(--muted-fg); font-size: 12.5px; margin-left: var(--s2); }
