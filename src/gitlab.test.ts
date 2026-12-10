@@ -261,3 +261,51 @@ test('merge requests keep when and by whom they were merged', async () => {
   assert.equal(rows[1].mergedBy, 'dan')
   assert.ok(!('mergedAt' in rows[1]))
 })
+
+test('epics keep their GitLab state, and parent epics from other groups are looked up once', async () => {
+  const { dir, projectId } = setup()
+  const pilot = { id: 1, iid: 1, title: 'Pilot', web_url: 'https://gitlab.example/groups/team/subgroup/-/epics/1' }
+  const issues = [
+    { ...issue, epic: { id: 1, iid: 1, title: 'Pilot', url: '/groups/team/subgroup/-/epics/1', group_id: 50 } },
+    { ...issue, id: 124, iid: 8, epic: { id: 9, iid: 4, title: 'Research', url: '/groups/team/-/epics/4', group_id: 40 } }
+  ]
+  let requested: string[] = []
+  let lookupFails = false
+  let groupFails = false
+  const fetcher: typeof fetch = async (input) => {
+    const url = new URL(String(input))
+    requested.push(url.pathname)
+    if (url.pathname.endsWith('/issues')) return page(issues)
+    if (url.pathname.endsWith('/merge_requests')) return page([])
+    if (url.pathname === '/api/v4/groups/40/epics/4') {
+      if (lookupFails) return new Response(null, { status: 503 })
+      return Response.json({ id: 9, iid: 4, title: 'Research', state: 'opened', web_url: 'https://gitlab.example/groups/team/-/epics/4' })
+    }
+    assert.equal(url.pathname, '/api/v4/groups/team%2Fsubgroup/epics')
+    if (groupFails) return new Response(null, { status: 503 })
+    return page([{ ...pilot, state: 'closed' }])
+  }
+  const lookups = () => requested.filter((p) => /\/epics\/\d+$/.test(p))
+  const epic = (title: string) => store.read(dir).projects[0].gitlabEpics.find((e: any) => e.title === title)
+
+  assert.deepEqual((await syncGitlab(dir, projectId, fetcher)).failed, [])
+  assert.equal(epic('Pilot').state, 'closed')
+  assert.equal(epic('Research').state, 'opened')
+  assert.deepEqual(lookups(), ['/api/v4/groups/40/epics/4'])
+
+  lookupFails = true
+  requested = []
+  const result = await syncGitlab(dir, projectId, fetcher)
+  assert.equal(result.failed.length, 1)
+  assert.match(result.failed[0].message, /^Epic states: /)
+  assert.equal(epic('Research').state, undefined)
+  assert.equal(store.read(dir).tasks.length, 2)
+
+  lookupFails = false
+  groupFails = true
+  requested = []
+  await syncGitlab(dir, projectId, fetcher)
+  assert.deepEqual(lookups(), ['/api/v4/groups/40/epics/4'])
+  assert.equal(epic('Pilot').state, 'closed')
+  assert.equal(epic('Research').state, 'opened')
+})
