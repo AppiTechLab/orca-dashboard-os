@@ -324,7 +324,7 @@ function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined, i:
        <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
        ${tasks.length ? list(tasks) : ''}</section>`
   const closedGroup = folded.length
-    ? `<details class="group closed-epics"><summary>Closed (${folded.length})</summary><ul class="list">${folded.map((phase) => {
+    ? `<details class="group closed-epics"><summary data-key="closed-epics-card">Closed (${folded.length})</summary><ul class="list">${folded.map((phase) => {
         const url = epics.get(phase)?.url
         return `<li class="row">${url ? `<a data-act="external-link" href="${esc(url)}">${esc(phase)}</a>` : esc(phase)}</li>`
       }).join('')}</ul></details>`
@@ -402,6 +402,9 @@ function renderProjectPage(): void {
   const tasks = state.data.tasks.filter((t: any) => t.projectId === p.id)
   const overview = projectTaskOverview(tasks)
   const tasksExpanded = document.querySelector<HTMLDetailsElement>('#project-tasks')?.open
+  // The folded Closed epic groups keep their state across redraws, like Open tasks.
+  const closedOpen = ['.phase-plan details.closed-epics', '#project-tasks details.closed-epics']
+    .map((sel) => document.querySelector<HTMLDetailsElement>(sel)?.open === true)
   const helpers = { esc, rel, abs, icon }
   const active = document.activeElement as HTMLElement | null
   const focusKey = active?.getAttribute?.('data-key')
@@ -447,6 +450,10 @@ function renderProjectPage(): void {
           starting: startingFeatures,
           resuming: resumingWorkspaces
         })}</div>`))
+  ;['.phase-plan details.closed-epics', '#project-tasks details.closed-epics'].forEach((sel, i) => {
+    const el = document.querySelector<HTMLDetailsElement>(sel)
+    if (el && closedOpen[i]) el.open = true
+  })
   // Cards rise in once, as on the dashboard, not on every refresh.
   if (!firstPaint) for (const el of document.querySelectorAll<HTMLElement>('.widget')) el.style.animation = 'none'
   $('#root').dataset.painted = '1'

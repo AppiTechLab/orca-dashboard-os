@@ -1110,3 +1110,18 @@ test('projects with local phases show every phase as before', async () => {
     assert.equal(document.querySelector('details.closed-epics') === null, true)
   }, { view: 'project', projectId: p.id, features: featuresResult() })
 })
+
+test('opened Closed groups stay open when the project page refreshes', async () => {
+  const { d, p } = epicsProject({ Archive: 'closed', Build: undefined }, 'Build')
+  await withApp(d, async ({ document, emit }: any) => {
+    const header = () => document.querySelector('.phase-plan details.closed-epics')
+    const card = () => document.querySelector('#project-tasks details.closed-epics')
+    const before = header()
+    header().open = true
+    card().open = true
+    emit('orca.changed', { at: Date.now() })
+    await waitFor(() => header() !== before, 'the page to redraw')
+    assert.equal(header().open, true)
+    assert.equal(card().open, true)
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})

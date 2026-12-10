@@ -74,7 +74,7 @@ export function renderProjectHeader(p: ProjectHeader, features: FeaturesResult |
       </div>
     </div>
     <div class="phase-plan">${open.length ? `<ol aria-label="Project phases">${open.map(phase).join('')}</ol>` : ''}
-      ${done.length ? `<details class="closed-epics"><summary>Closed (${done.length})</summary><ul aria-label="Epics closed in GitLab">${done.map(phase).join('')}</ul></details>` : ''}
+      ${done.length ? `<details class="closed-epics"><summary data-key="closed-epics-head">Closed (${done.length})</summary><ul aria-label="Epics closed in GitLab">${done.map(phase).join('')}</ul></details>` : ''}
       <button class="btn sm ghost" data-act="phases-edit" data-id="${h.esc(p.id)}">${p.gitlabEpics ? 'Choose current epic' : p.phases.length ? 'Edit phases' : 'Add phases'}</button></div>
     <div class="bar ${h.esc(p.spaceId || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${h.esc(p.name)} progress"><i style="width:${pct}%"></i></div>
     <div class="meta"><span>${h.esc(p.taskSummary)}</span>${p.next ? `<span class="sep"></span><span><b>Milestone</b> ${h.esc(p.next)}</span>` : ''}${p.touchedAt ? `<span class="sep"></span><span title="${h.esc(h.abs(p.touchedAt))}">touched ${h.esc(h.rel(p.touchedAt))}</span>` : ''}${agent}</div>
