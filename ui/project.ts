@@ -20,7 +20,7 @@ export type ProjectHeader = {
   status: string
   phase: string
   phases: string[]
-  gitlabEpics?: { label: string; url: string | null }[]
+  gitlabEpics?: { label: string; url: string | null; state?: string }[]
   goal: string
   done: number
   total: number
@@ -47,6 +47,12 @@ export function renderProjectHeader(p: ProjectHeader, features: FeaturesResult |
   const pct = p.total ? Math.round((p.done / p.total) * 100) : 0
   const status = p.status[0].toUpperCase() + p.status.slice(1)
   const epicUrls = new Map(p.gitlabEpics?.map((epic) => [epic.label, epic.url]))
+  // Epics closed in GitLab fold away after the open ones. Local phases have no state: all open.
+  const closed = new Set(p.gitlabEpics?.filter((epic) => epic.state === 'closed').map((epic) => epic.label))
+  const phase = (name: string) =>
+    `<li${name === p.phase ? ' aria-current="step"' : ''}>${epicUrls.get(name) ? `<a data-act="external-link" href="${h.esc(epicUrls.get(name))}">${h.esc(name)}</a>` : h.esc(name)}${name === p.phase ? ' <small>(current)</small>' : ''}</li>`
+  const open = p.phases.filter((name) => !closed.has(name))
+  const done = p.phases.filter((name) => closed.has(name))
   const links = [
     p.featuresPage ? `<a href="${h.esc(p.featuresPage)}" data-act="wiki-open">Open project wiki</a>` : '',
     p.gitlabUrl ? `<a href="${h.esc(p.gitlabUrl)}" data-act="external-link">GitLab</a>` : '',
@@ -67,8 +73,8 @@ export function renderProjectHeader(p: ProjectHeader, features: FeaturesResult |
         <button class="icon-btn" data-act="features-refresh" data-key="features-refresh" aria-label="Refresh" title="Refresh" ${loading ? 'disabled' : ''}>${h.icon('refresh')}</button>
       </div>
     </div>
-    <div class="phase-plan">${p.phases.length ? `<ol aria-label="Project phases">${p.phases.map((name) =>
-      `<li${name === p.phase ? ' aria-current="step"' : ''}>${epicUrls.get(name) ? `<a data-act="external-link" href="${h.esc(epicUrls.get(name))}">${h.esc(name)}</a>` : h.esc(name)}${name === p.phase ? ' <small>(current)</small>' : ''}</li>`).join('')}</ol>` : ''}
+    <div class="phase-plan">${open.length ? `<ol aria-label="Project phases">${open.map(phase).join('')}</ol>` : ''}
+      ${done.length ? `<details class="closed-epics"><summary>Closed (${done.length})</summary><ul aria-label="Epics closed in GitLab">${done.map(phase).join('')}</ul></details>` : ''}
       <button class="btn sm ghost" data-act="phases-edit" data-id="${h.esc(p.id)}">${p.gitlabEpics ? 'Choose current epic' : p.phases.length ? 'Edit phases' : 'Add phases'}</button></div>
     <div class="bar ${h.esc(p.spaceId || '')}" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="${h.esc(p.name)} progress"><i style="width:${pct}%"></i></div>
     <div class="meta"><span>${h.esc(p.taskSummary)}</span>${p.next ? `<span class="sep"></span><span><b>Milestone</b> ${h.esc(p.next)}</span>` : ''}${p.touchedAt ? `<span class="sep"></span><span title="${h.esc(h.abs(p.touchedAt))}">touched ${h.esc(h.rel(p.touchedAt))}</span>` : ''}${agent}</div>

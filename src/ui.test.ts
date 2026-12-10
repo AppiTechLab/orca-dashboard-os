@@ -1053,3 +1053,60 @@ test('saving the editor untouched keeps stored repositories, even when Orca does
     }, { orca })
   }
 })
+
+function epicsProject(states: Record<string, string | undefined>, current: string) {
+  const { d, p } = demoProject()
+  const names = Object.keys(states).sort()
+  p.gitlabEpics = names.map((name, i) => ({ key: 'gitlab.com/' + (i + 1), title: name, label: name,
+    url: 'https://gitlab.com/groups/example/-/epics/' + (i + 1), ...(states[name] ? { state: states[name] } : {}) }))
+  p.phases = names
+  p.phase = current
+  return { d, p }
+}
+const texts = (nodes: any) => [...nodes].map((n: any) => n.textContent.replace(/\s+/g, ' ').trim())
+
+test('closed epics fold away on the project page, but never their open issues', async () => {
+  const { d, p } = epicsProject({ Archive: 'closed', Build: undefined, Pilot: 'closed' }, 'Build')
+  store.ops.addTask(d, { title: 'Pilot follow-up', projectId: p.id, phase: 'Pilot' })
+  store.ops.addTask(d, { title: 'Build the room', projectId: p.id, phase: 'Build' })
+  await withApp(d, async ({ document }) => {
+    const plan = document.querySelector('.phase-plan')
+    assert.deepEqual(texts(plan.querySelectorAll('ol > li')), ['Build (current)'])
+    const folded = plan.querySelector('details.closed-epics')
+    assert.equal(folded.open, false)
+    assert.equal(folded.querySelector('summary').textContent.trim(), 'Closed (2)')
+    assert.deepEqual(texts(folded.querySelectorAll('li a')), ['Archive', 'Pilot'])
+
+    const tasks = document.querySelector('#project-tasks')
+    const heads = [...tasks.querySelectorAll('.group-head')]
+    assert.deepEqual(heads.map((h: any) => h.querySelector('span').textContent.trim()), ['Build', 'Pilot', 'Unassigned'])
+    assert.ok(heads[1].textContent.includes('closed in GitLab'))
+    assert.ok(!heads[0].textContent.includes('closed in GitLab'))
+    const closed = tasks.querySelector('details.closed-epics')
+    assert.equal(closed.querySelector('summary').textContent.trim(), 'Closed (1)')
+    assert.deepEqual(texts(closed.querySelectorAll('li a')), ['Archive'])
+    assert.ok(!closed.textContent.includes('Pilot follow-up'))
+    assert.ok(tasks.textContent.includes('Pilot follow-up'))
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('a closed current epic keeps its mark in the folded group, and all-closed epics leave no empty list', async () => {
+  const { d, p } = epicsProject({ Archive: 'closed', Build: 'closed', Pilot: 'closed' }, 'Pilot')
+  await withApp(d, async ({ document }) => {
+    const plan = document.querySelector('.phase-plan')
+    assert.equal(plan.querySelector('ol') === null, true)
+    assert.equal(plan.querySelector('details.closed-epics summary').textContent.trim(), 'Closed (3)')
+    const current = plan.querySelector('details.closed-epics [aria-current=step]')
+    assert.ok(current.textContent.includes('Pilot'))
+    assert.ok(current.textContent.includes('(current)'))
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})
+
+test('projects with local phases show every phase as before', async () => {
+  const { d, p } = demoProject({ gitlabUrl: null, phase: 'Build', phases: ['Build', 'Test'] })
+  store.ops.addTask(d, { title: 'Try it', projectId: p.id, phase: 'Test' })
+  await withApp(d, async ({ document }) => {
+    assert.equal(document.querySelectorAll('.phase-plan ol > li').length, 2)
+    assert.equal(document.querySelector('details.closed-epics') === null, true)
+  }, { view: 'project', projectId: p.id, features: featuresResult() })
+})

@@ -315,10 +315,23 @@ function projectOpenTasks(p: any, open: any[], expanded: boolean | undefined, i:
   const list = (tasks: any[]) => `<ul class="list">${tasks.map((t) => taskRow(t, { showProject: false, showPhase: false })).join('')}</ul>`
   const groups = new Map<string, any[]>([...phases, ''].map((name) => [name, []]))
   for (const t of open) (groups.get(t.phase) || groups.get('')!).push(t)
-  const body = phases.length ? [...groups].map(([phase, tasks]) =>
-    `<section class="group"><div class="group-head"><span>${esc(phase || 'Unassigned')}</span> <span class="n">${tasks.length}</span><span style="flex:1"></span>
+  // Epics closed in GitLab fold away, unless they still hold open issues: open work stays in view.
+  const epics = new Map<string, any>((p.gitlabEpics || []).map((epic: any) => [epic.label, epic]))
+  const isClosed = (phase: string) => epics.get(phase)?.state === 'closed'
+  const folded = [...groups].filter(([phase, tasks]) => phase && isClosed(phase) && !tasks.length).map(([phase]) => phase)
+  const section = ([phase, tasks]: [string, any[]]) =>
+    `<section class="group"><div class="group-head"><span>${esc(phase || 'Unassigned')}</span> <span class="n">${tasks.length}</span>${isClosed(phase) ? ' <span class="closed-tag">closed in GitLab</span>' : ''}<span style="flex:1"></span>
        <button class="btn sm ghost" data-act="task-new" data-id="${esc(p.id)}" data-phase="${esc(phase)}" aria-label="Add a task to ${esc(phase || 'Unassigned')}">${icon('plus', 14)}Add task</button></div>
-       ${tasks.length ? list(tasks) : ''}</section>`).join('') : list(open)
+       ${tasks.length ? list(tasks) : ''}</section>`
+  const closedGroup = folded.length
+    ? `<details class="group closed-epics"><summary>Closed (${folded.length})</summary><ul class="list">${folded.map((phase) => {
+        const url = epics.get(phase)?.url
+        return `<li class="row">${url ? `<a data-act="external-link" href="${esc(url)}">${esc(phase)}</a>` : esc(phase)}</li>`
+      }).join('')}</ul></details>`
+    : ''
+  const body = phases.length
+    ? [...groups].filter(([phase]) => !folded.includes(phase)).map(section).join('') + closedGroup
+    : list(open)
   // A card like the dashboard's widgets, which folds away like before.
   return `<details id="project-tasks" class="widget w-tasks" style="--i:${i}"${expanded ? ' open' : ''}><summary class="w-head"><h2 class="w-title">${icon('flag', 14)}Open tasks <span class="n">${open.length}</span></h2><span class="chev" aria-hidden="true">${icon('down', 16)}</span></summary>${body}</details>`
 }

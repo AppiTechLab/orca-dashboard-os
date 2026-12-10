@@ -134,6 +134,10 @@ title, choose a **Phase**, and save. **Unassigned** clears the assignment. Renam
 keeps its tasks together. Removing a phase returns its tasks to **Unassigned**.
 Assignments are local to the dashboard and survive GitLab syncs.
 
+For GitLab projects, epics closed in GitLab sit in a folded **Closed** group, in the project page's
+epic list and in **Open tasks**. A closed epic that still has open issues stays in view, marked
+*closed in GitLab*. Epic states update with each GitLab sync.
+
 The CLI also accepts `--phase` on `dash task`, `dash update-task`, and `dash list tasks`.
 
 From the CLI, append phases with repeatable `--add-phase` options and select the current one

@@ -316,6 +316,12 @@ body.project #top:empty { display: none; }
 .phase-plan ol { padding: 0; margin: 0; list-style-position: inside; }
 .phase-plan li { color: var(--muted-fg); font-size: 13px; overflow-wrap: anywhere; }
 .phase-plan li[aria-current] { color: var(--fg); font-weight: 600; }
+.closed-epics > summary { cursor: pointer; color: var(--muted-fg); font-size: 12px; font-weight: 600; }
+.phase-plan .closed-epics[open] { flex-basis: 100%; }
+.phase-plan .closed-epics ul { display: flex; flex-wrap: wrap; gap: var(--s2); padding: 0; margin: 4px 0 0; list-style: none; }
+#project-tasks .closed-epics { margin-top: var(--s3); padding: 0 var(--s1); }
+#project-tasks .closed-epics .list { margin-top: 4px; }
+.closed-tag { color: var(--muted-fg); font-size: 11px; font-weight: 500; }
 #phase-rows { display: grid; gap: var(--s2); }
 .phase-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; align-items: center; gap: var(--s1); }
 .phase-row label { display: inline-flex; align-items: center; font-size: 12px; }
