@@ -23,10 +23,10 @@ Needs Orca 1.4.291 or newer, with plugins turned on (Settings → Plugins → *T
 
 ```sh
 # 1. Install. Orca first shows the access it asks for and prints an approval fingerprint.
-orca plugin install AppiTechLab/orca-dashboard-os
+orca plugin install AppiTechLab/orca-dashboard-os@main
 
 # 2. Read the access list. If you're happy with it, re-run with the fingerprint it printed.
-orca plugin install AppiTechLab/orca-dashboard-os --approve ap1-…
+orca plugin install AppiTechLab/orca-dashboard-os@main --approve ap1-…
 
 # 3. Let Orca open the full-width dashboard (its launcher file must sit inside an Orca folder).
 mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder
@@ -49,13 +49,15 @@ feature that has none, and starts or resumes agents (the hand-to-agent button an
 project page reads the Appitech wiki Features page you link to it.
 
 **Updating:** `orca plugin update appitechlab.dashboard-os` (or `--all`). New access always asks for
-approval again.
+approval again. Keep `@main` in the install command: the fork has no version tags, so without it
+Orca pins the plugin to the commit you installed and updates never arrive. If you installed it
+without `@main`, run the install command above once more; Orca keeps your approval and data.
 
 ### Or let your agent install it
 
 Paste this into Claude, Codex or any agent running in an Orca terminal:
 
-> Install the Dashboard OS Orca plugin for me. Run `orca plugin install AppiTechLab/orca-dashboard-os --json`.
+> Install the Dashboard OS Orca plugin for me. Run `orca plugin install AppiTechLab/orca-dashboard-os@main --json`.
 > It will stop with `approval_required`: show me the access it lists and the publisher, and wait for my
 > OK. Only then re-run it with the `--approve` fingerprint Orca printed (never invent one). Next run
 > `mkdir -p ~/orca/dashboard && orca repo add --path ~/orca/dashboard --kind folder`, then
