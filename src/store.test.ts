@@ -350,6 +350,7 @@ test('importing projects adds new ones, links them to Orca repos and never touch
   })
   assert.deepEqual(result.added, ['A', 'B', 'Local', 'Odd'])
   assert.deepEqual(result.linked, ['A'])
+  assert.deepEqual(result.sync, ['A', 'B'].map((n) => store.read(dir).projects.find((p: any) => p.name === n).id))
   assert.deepEqual(result.unlinked, [
     { name: 'B', reason: 'no matching Orca repo' },
     { name: 'Local', reason: 'no GitLab link' },

@@ -99,6 +99,13 @@ function runCommand(file, args) {
   }
 }
 
+/** File text as UTF-8, UTF-8 with a BOM, or UTF-16 (what PowerShell's `>` writes). */
+function textOf(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le')
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2)).swap16().toString('utf16le')
+  return bytes.toString('utf8').replace(/^\uFEFF/, '')
+}
+
 const short = (id) => (id ? id.split('_').pop() : '')
 
 function taskLine(data, t) {
@@ -259,7 +266,7 @@ async function main() {
     case 'import-projects': {
       if (!rest[0]) throw new Error('Give the file to import: dash import-projects <file>')
       let content
-      try { content = fs.readFileSync(rest[0], 'utf8') } catch { throw new Error(`Cannot read ${rest[0]}`) }
+      try { content = textOf(fs.readFileSync(rest[0])) } catch { throw new Error(`Cannot read ${rest[0]}`) }
       const projects = readProjectExport(content)
       const { links, error } = readOrcaRemotes(runCommand)
       const r = op('importProjects', { projects, links })
@@ -269,9 +276,12 @@ async function main() {
       if (r.unlinked.length) lines.push(`Not linked: ${named(r.unlinked)}`)
       if (r.skipped.length) lines.push(`Skipped: ${named(r.skipped)}`)
       if (error) lines.push(error)
-      const added = new Set(r.added)
-      const toSync = projects.filter((p) => added.has(p?.name?.trim()) && (p.gitlabUrl || p.repos?.length)).map((p) => p.name.trim())
-      if (toSync.length) lines.push('Fetch their GitLab issues and epics:', ...toSync.map((name) => `  dash sync-gitlab --project "${name}"`))
+      // Ids, not names: names come from someone else's file and are pasted into a shell.
+      if (r.sync.length) {
+        const now = read()
+        const names = r.sync.map((id) => now.projects.find((p) => p.id === id)?.name).filter(Boolean)
+        lines.push(`Fetch their GitLab issues and epics (${names.join(', ')}):`, ...r.sync.map((id) => `  dash sync-gitlab --project ${id}`))
+      }
       return console.log(lines.join('\n'))
     }
     default:
