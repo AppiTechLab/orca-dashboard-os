@@ -65,6 +65,30 @@ Paste this into Claude, Codex or any agent running in an Orca terminal:
 > from Orca's command palette. Finally, read `docs/BOTS.md` in the plugin's repository
 > (https://github.com/AppiTechLab/orca-dashboard-os) and summarise how my bots should use `dash`.
 
+### Start from a colleague's project list
+
+A new dashboard starts empty. To hand a colleague your projects instead of having them connect each
+one, export the list and send them the file:
+
+```sh
+dash export-projects > lab-projects.json            # every project
+dash export-projects careconverse xrxp > some.json  # or only the ones named
+```
+
+The file holds each project's name, space, status, goal, GitLab links, wiki Features page, pinned
+wiki pages and meeting notes, and local phases for projects without GitLab. It leaves out your tasks,
+Focus, ideas, log, "next" notes and Orca links. It never holds a token. Your colleague runs:
+
+```sh
+dash import-projects lab-projects.json
+dash sync-gitlab --project careconverse   # once per GitLab project: the import prints each command
+```
+
+The import adds the projects and links each GitLab link to the colleague's Orca repo with the same
+git remote (`git@gitlab.com:group/app.git` matches `https://gitlab.com/group/app`). Projects already
+on their dashboard, by name or GitLab project, are skipped and left as they are, so it is safe to run
+twice. It is a one-time starting point: later changes on either side are not shared.
+
 ### Brief your bots
 
 Send each Orca bot `docs/BOTS.md` with its identity, e.g. `--by "bot:Project Manager"`. They then add

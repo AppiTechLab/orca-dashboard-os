@@ -3,6 +3,9 @@
 // Every write lands in the same dashboard.json the Orca panel shows, and the panel updates live.
 import { apply, brief, dataPath, ensure, findProject, findSpace, read, spaceOf } from '../lib/store.mjs'
 import { syncGitlab } from '../lib/gitlab.mjs'
+import { exportProjects, readOrcaRemotes, readProjectExport } from '../lib/project-share.mjs'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
 
 const HELP = `dash: read and update Dashboard OS
 
@@ -29,6 +32,10 @@ Update
                                 [--gitlab <project-url>] [--features <wiki-doc-url>]
                                 [--add-phase name]...  Append phases in order. --phase selects the current phase.
                                 [--notes <wiki-doc-url>] [--add-repo <orcaProjectId>[,<project-url>]] [--remove-repo <orcaProjectId|project-url>]
+
+Share
+  dash export-projects [name …] > file.json      Save your projects' links to share them
+  dash import-projects <file> [--json]           Add projects from a colleague's file
 
 Identity
   --by <who>   Who is writing: "me" (default, or $DASH_BY), "bot:<Bot name>", "agent:claude"...
@@ -79,6 +86,17 @@ function out(value, human) {
 function op(name, args) {
   const { result } = apply(undefined, name, args)
   return result
+}
+
+/** A command's stdout; throws when it cannot run or fails. Windows installs Orca's CLI as orca.cmd. */
+function runCommand(file, args) {
+  const options = { encoding: 'utf8', timeout: 15000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }
+  try {
+    return execFileSync(file, args, options)
+  } catch (error) {
+    if (error.code !== 'ENOENT' || process.platform !== 'win32' || file !== 'orca') throw error
+    return execFileSync('orca.cmd', args, { ...options, shell: true })
+  }
 }
 
 const short = (id) => (id ? id.split('_').pop() : '')
@@ -235,6 +253,26 @@ async function main() {
     case 'sync-gitlab': {
       const r = await syncGitlab(undefined, flags.project)
       return out(r, `GitLab issues synced · ${r.added} added · ${r.updated} updated`)
+    }
+    case 'export-projects':
+      return console.log(JSON.stringify(exportProjects(read(), rest), null, 2))
+    case 'import-projects': {
+      if (!rest[0]) throw new Error('Give the file to import: dash import-projects <file>')
+      let content
+      try { content = fs.readFileSync(rest[0], 'utf8') } catch { throw new Error(`Cannot read ${rest[0]}`) }
+      const projects = readProjectExport(content)
+      const { links, error } = readOrcaRemotes(runCommand)
+      const r = op('importProjects', { projects, links })
+      if (json) return out({ ...r, orcaError: error })
+      const named = (list) => list.map((x) => `${x.name} (${x.reason})`).join(', ')
+      const lines = [`${r.added.length} added · ${r.linked.length} linked to your Orca repos`]
+      if (r.unlinked.length) lines.push(`Not linked: ${named(r.unlinked)}`)
+      if (r.skipped.length) lines.push(`Skipped: ${named(r.skipped)}`)
+      if (error) lines.push(error)
+      const added = new Set(r.added)
+      const toSync = projects.filter((p) => added.has(p?.name?.trim()) && (p.gitlabUrl || p.repos?.length)).map((p) => p.name.trim())
+      if (toSync.length) lines.push('Fetch their GitLab issues and epics:', ...toSync.map((name) => `  dash sync-gitlab --project "${name}"`))
+      return console.log(lines.join('\n'))
     }
     default:
       throw new Error(`Unknown command "${cmd}". Run: dash help`)
