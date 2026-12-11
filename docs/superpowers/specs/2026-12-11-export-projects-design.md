@@ -45,7 +45,7 @@ tokens: the dashboard never stores any.
 - A space name the colleague does not have falls back to no space (unsorted).
 - It prints a report, e.g.
   `6 added · 4 linked to your Orca repos · skipped: xrxp (already there) · not linked: sandbox, entire-brain (no matching repo)`,
-  and ends with one `dash sync-gitlab --project "<name>"` line per added GitLab project (the sync command needs a project).
+  and ends with one `dash sync-gitlab --project <id>` line per added GitLab project (the sync command needs a project; ids, because names come from someone else's file and get pasted into a shell).
 
 A file that is not a Dashboard OS project export is refused with a clear message before anything
 is written.
