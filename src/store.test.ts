@@ -327,3 +327,60 @@ test('addProject allows auto-sync when only an additional repository has a GitLa
   assert.equal(a.gitlabAutoSync, true)
   assert.equal(store.ops.addProject(d, { name: 'B', gitlabAutoSync: true }).gitlabAutoSync, false)
 })
+
+const shared = (name: string, more: Record<string, unknown> = {}) => ({
+  name, space: null, status: 'active', goal: '', gitlabUrl: null, gitlabAutoSync: false, repos: [] as string[],
+  featuresPage: null, wikiPages: [] as string[], meetingNotes: null, phases: [] as string[], phase: '', ...more
+})
+
+test('importing projects adds new ones, links them to Orca repos and never touches existing ones', () => {
+  const dir = temp()
+  store.apply(dir, 'addProject', { name: 'Existing', gitlabUrl: 'https://gitlab.com/g/old', orcaProjectId: 'o9', next: 'keep me' })
+  const existing = store.read(dir).projects[0]
+  const { result } = store.apply(dir, 'importProjects', {
+    projects: [
+      shared('A', { gitlabUrl: 'https://gitlab.com/g/a', repos: ['https://gitlab.com/g/a-api'], gitlabAutoSync: true }),
+      shared('B', { gitlabUrl: 'https://gitlab.com/g/b' }),
+      shared('existing', { gitlabUrl: 'https://gitlab.com/g/new' }),
+      shared('C', { gitlabUrl: 'https://gitlab.com/G/old.git' }),
+      shared('Local', { phases: ['Plan'], phase: 'Plan', space: 'Day work' }),
+      shared('Odd', { space: 'Nope' })
+    ],
+    links: { 'gitlab.com/g/a': 'o1', 'gitlab.com/g/a-api': 'o2', 'gitlab.com/g/b': 'o9' }
+  })
+  assert.deepEqual(result.added, ['A', 'B', 'Local', 'Odd'])
+  assert.deepEqual(result.linked, ['A'])
+  assert.deepEqual(result.unlinked, [
+    { name: 'B', reason: 'no matching Orca repo' },
+    { name: 'Local', reason: 'no GitLab link' },
+    { name: 'Odd', reason: 'no GitLab link' }
+  ])
+  assert.deepEqual(result.skipped, [
+    { name: 'existing', reason: 'already on your dashboard' },
+    { name: 'C', reason: 'its GitLab project is already on your dashboard' }
+  ])
+  const data = store.read(dir)
+  const byName = (n: string) => data.projects.find((p: any) => p.name === n)
+  assert.equal(byName('A').orcaProjectId, 'o1')
+  assert.equal(byName('A').repos[0].orcaProjectId, 'o2')
+  assert.equal(byName('A').gitlabAutoSync, true)
+  assert.equal(byName('B').orcaProjectId, null)
+  assert.deepEqual(byName('Local').phases, ['Plan'])
+  assert.equal(byName('Local').space, 'work')
+  assert.equal(byName('Odd').space, null)
+  assert.equal(byName('Existing').next, 'keep me')
+  assert.deepEqual(byName('Existing'), existing)
+  assert.equal(data.projects.length, 5)
+})
+
+test('a project that cannot be added is skipped and the rest go in', () => {
+  const dir = temp()
+  const { result } = store.apply(dir, 'importProjects', {
+    projects: [shared('Bad', { gitlabUrl: 'https://gitlab.com/g/bad', phases: ['X'], phase: 'X' }), shared('Good')]
+  })
+  assert.equal(result.skipped.length, 1)
+  assert.equal(result.skipped[0].name, 'Bad')
+  assert.match(result.skipped[0].reason, /Sync GitLab epics/)
+  assert.deepEqual(result.added, ['Good'])
+  assert.throws(() => store.apply(dir, 'importProjects', { projects: 'nope' }), /projects must be a list/)
+})
